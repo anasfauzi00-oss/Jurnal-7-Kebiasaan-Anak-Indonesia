@@ -11,8 +11,16 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidStudentUid(id) {
+      return id is string && id.size() >= 1 && id.size() <= 168 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isValidCredId(id) {
       return id is string && id.size() == 69 && id.matches('^cred_[a-f0-9]{64}$');
+    }
+
+    function isValidPinEntryId(id) {
+      return id is string && id.size() == 80 && id.matches('^cred_[a-f0-9]{64}_\\d{4}-\\d{2}-\\d{2}$');
     }
 
     function incoming() {
@@ -55,6 +63,12 @@ service cloud.firestore {
       return isSignedIn()
         && request.auth.token.email is string
         && exists(/databases/$(database)/documents/registered_students/$(normalizedUserEmailId()));
+    }
+
+    function isActivePinCredential(credId) {
+      return isValidCredId(credId)
+        && exists(/databases/$(database)/documents/student_credentials/$(credId))
+        && get(/databases/$(database)/documents/student_credentials/$(credId)).data.active == true;
     }
 
     // --- Validation Blueprints ---
@@ -204,6 +218,64 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPinJournalEntry(data) {
+      return data.keys().hasAll([
+          'id', 'credId', 'regId', 'studentUid', 'studentNama', 'studentKelas', 'tanggal',
+          'bangunPagiJam', 'bangunPagiDone',
+          'ibadahMode', 'ibadahIslam', 'ibadahNonIslam',
+          'olahragaTanggal', 'olahragaKegiatan', 'olahragaDone',
+          'membacaTanggal', 'membacaKegiatan', 'membacaDone',
+          'makanTanggal', 'makanPagi', 'makanPagiMenu', 'makanSiang', 'makanSiangMenu', 'makanMalam', 'makanMalamMenu',
+          'bermasyarakatTanggal', 'bermasyarakatKegiatan', 'bermasyarakatDone',
+          'tidurCepatJam', 'tidurCepatDone',
+          'completedCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'credId', 'regId', 'studentUid', 'studentNama', 'studentKelas', 'tanggal',
+          'bangunPagiJam', 'bangunPagiDone',
+          'ibadahMode', 'ibadahIslam', 'ibadahNonIslam',
+          'olahragaTanggal', 'olahragaKegiatan', 'olahragaDone',
+          'membacaTanggal', 'membacaKegiatan', 'membacaDone',
+          'makanTanggal', 'makanPagi', 'makanPagiMenu', 'makanSiang', 'makanSiangMenu', 'makanMalam', 'makanMalamMenu',
+          'bermasyarakatTanggal', 'bermasyarakatKegiatan', 'bermasyarakatDone',
+          'tidurCepatJam', 'tidurCepatDone',
+          'completedCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidPinEntryId(data.id)
+        && isValidCredId(data.credId)
+        && isValidId(data.regId)
+        && isValidStudentUid(data.studentUid)
+        && data.studentNama is string && data.studentNama.size() >= 2 && data.studentNama.size() <= 100
+        && data.studentKelas is string && data.studentKelas.size() >= 1 && data.studentKelas.size() <= 30
+        && data.tanggal is string && data.tanggal.size() == 10 && data.tanggal.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.bangunPagiJam is string && data.bangunPagiJam.size() <= 10
+        && data.bangunPagiDone is bool
+        && (data.ibadahMode == 'islam' || data.ibadahMode == 'non_islam')
+        && isValidIbadahIslam(data.ibadahIslam)
+        && isValidIbadahNonIslam(data.ibadahNonIslam)
+        && data.olahragaTanggal is string && data.olahragaTanggal.size() <= 10
+        && data.olahragaKegiatan is string && data.olahragaKegiatan.size() <= 200
+        && data.olahragaDone is bool
+        && data.membacaTanggal is string && data.membacaTanggal.size() <= 10
+        && data.membacaKegiatan is string && data.membacaKegiatan.size() <= 250
+        && data.membacaDone is bool
+        && data.makanTanggal is string && data.makanTanggal.size() <= 10
+        && data.makanPagi is bool
+        && data.makanPagiMenu is string && data.makanPagiMenu.size() <= 120
+        && data.makanSiang is bool
+        && data.makanSiangMenu is string && data.makanSiangMenu.size() <= 120
+        && data.makanMalam is bool
+        && data.makanMalamMenu is string && data.makanMalamMenu.size() <= 120
+        && data.bermasyarakatTanggal is string && data.bermasyarakatTanggal.size() <= 10
+        && data.bermasyarakatKegiatan is string && data.bermasyarakatKegiatan.size() <= 250
+        && data.bermasyarakatDone is bool
+        && data.tidurCepatJam is string && data.tidurCepatJam.size() <= 10
+        && data.tidurCepatDone is bool
+        && data.completedCount is int && data.completedCount >= 0 && data.completedCount <= 7
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /admins/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
@@ -319,6 +391,51 @@ service cloud.firestore {
           ])
         );
       allow delete: if isSignedIn() && isValidId(entryId) && (existing().studentUid == request.auth.uid || isAdmin());
+    }
+
+    match /pin_journal_entries/{entryId} {
+      allow get: if isValidPinEntryId(entryId) && (isAdmin() || isActivePinCredential(entryId[0:69]));
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidPinEntryId(entryId)
+        && isValidPinJournalEntry(incoming())
+        && incoming().id == entryId
+        && incoming().credId == entryId[0:69]
+        && incoming().tanggal == entryId[70:80]
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isActivePinCredential(entryId[0:69])
+            && incoming().regId == get(/databases/$(database)/documents/student_credentials/$(entryId[0:69])).data.regId
+            && incoming().studentUid == 'reg_' + get(/databases/$(database)/documents/student_credentials/$(entryId[0:69])).data.regId
+          )
+        );
+      allow update: if isValidPinEntryId(entryId)
+        && isValidPinJournalEntry(incoming())
+        && incoming().id == existing().id
+        && incoming().credId == existing().credId
+        && incoming().regId == existing().regId
+        && incoming().studentUid == existing().studentUid
+        && incoming().tanggal == existing().tanggal
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isActivePinCredential(entryId[0:69])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'studentNama', 'studentKelas',
+              'bangunPagiJam', 'bangunPagiDone',
+              'ibadahMode', 'ibadahIslam', 'ibadahNonIslam',
+              'olahragaTanggal', 'olahragaKegiatan', 'olahragaDone',
+              'membacaTanggal', 'membacaKegiatan', 'membacaDone',
+              'makanTanggal', 'makanPagi', 'makanPagiMenu', 'makanSiang', 'makanSiangMenu', 'makanMalam', 'makanMalamMenu',
+              'bermasyarakatTanggal', 'bermasyarakatKegiatan', 'bermasyarakatDone',
+              'tidurCepatJam', 'tidurCepatDone',
+              'completedCount', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidPinEntryId(entryId);
     }
   }
 }

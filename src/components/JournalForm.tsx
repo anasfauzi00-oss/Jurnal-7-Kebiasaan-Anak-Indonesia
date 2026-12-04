@@ -997,6 +997,21 @@ export function JournalForm({
           </section>
         </div>
 
+        {/* Feedback near submit button so validation/save status is immediately visible */}
+        {feedback && (
+          <div
+            role={feedback.type === 'error' ? 'alert' : 'status'}
+            className={`rounded-xl px-4 py-3 text-sm font-medium flex items-center gap-2.5 border ${
+              feedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-red-50 border-red-200 text-red-900'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>{feedback.text}</span>
+          </div>
+        )}
+
         {/* Submit Action Bar */}
         <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>

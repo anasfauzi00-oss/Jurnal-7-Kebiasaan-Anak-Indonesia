@@ -5,6 +5,7 @@ import {
   authenticateRegisteredStudent,
   buildFirebaseConsoleDatabaseUrl,
   buildJournalEntryId,
+  buildPinJournalEntryId,
   buildRegisteredStudentDocId,
   buildStudentCredentialId,
   buildStudentCredentialVariants,
@@ -12,6 +13,7 @@ import {
   computeHabitStatus,
   createEmptyJournalEntry,
   exportRecapToCsv,
+  getRecentDateList,
   getVisibleTabsForRole,
   hashStudentPin,
   isStudentOnlyLinkLocation,
@@ -369,5 +371,22 @@ test('resolveFirebaseDatabaseEngine and buildFirebaseConsoleDatabaseUrl handle F
     'https://console.firebase.google.com/project/gen-lang-client-0270647476/database'
   );
 });
+
+test('buildPinJournalEntryId and getRecentDateList produce exact 80-char PIN doc IDs and descending date windows', () => {
+  const credId = buildStudentCredentialId('0102837401', '123456');
+  const pinEntryId = buildPinJournalEntryId(credId, '2026-12-03');
+  assert.ok(pinEntryId);
+  assert.equal(pinEntryId.length, 80);
+  assert.equal(pinEntryId.slice(0, 69), credId);
+  assert.equal(pinEntryId.slice(70, 80), '2026-12-03');
+
+  assert.equal(buildPinJournalEntryId('invalid-cred', '2026-12-03'), null);
+  assert.equal(buildPinJournalEntryId(credId, 'bad-date'), null);
+
+  const dates = getRecentDateList('2026-03-02', 4);
+  assert.deepEqual(dates, ['2026-03-02', '2026-03-01', '2026-02-28', '2026-02-27']);
+  assert.deepEqual(getRecentDateList('bad-date', 4), []);
+});
+
 
 

@@ -376,6 +376,29 @@ export function buildJournalEntryId(studentUid: string, tanggal: string): string
   return `${safeUid}_${safeDate}`;
 }
 
+export function buildPinJournalEntryId(credId: string, tanggal: string): string | null {
+  const cleanCred = credId.trim();
+  const cleanDate = tanggal.trim();
+  if (!/^cred_[a-f0-9]{64}$/.test(cleanCred)) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) return null;
+  return `${cleanCred}_${cleanDate}`;
+}
+
+export function getRecentDateList(baseDate: string, days = 14): string[] {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(baseDate)) return [];
+  const [y, m, d] = baseDate.split('-').map(Number);
+  const count = Math.max(1, Math.min(60, Math.floor(days)));
+  const result: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const dt = new Date(y, m - 1, d - i);
+    const yy = dt.getFullYear();
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const dd = String(dt.getDate()).padStart(2, '0');
+    result.push(`${yy}-${mm}-${dd}`);
+  }
+  return result;
+}
+
 export function createEmptyJournalEntry(
   student: StudentProfile,
   tanggal: string

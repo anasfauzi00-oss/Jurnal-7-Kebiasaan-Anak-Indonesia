@@ -21,11 +21,14 @@ import {
   deleteRegisteredStudent,
   fetchAdminUsers,
   fetchAllAdminData,
+  fetchPinStudentEntriesForDates,
   fetchRegisteredStudentByEmail,
   fetchStudentCredentialByLogin,
+  fetchStudentCredentialByVariants,
   fetchStudentProfile,
   removeAdminUser,
   saveJournalEntryToFirestore,
+  savePinJournalEntryToCloud,
   signInWithGoogle,
   signOutUser,
   subscribeAllAdminData,
@@ -47,7 +50,9 @@ import {
   ADMIN_BOOTSTRAP_EMAIL,
   authenticateRegisteredStudent,
   buildJournalEntryId,
+  buildStudentCredentialVariants,
   createEmptyJournalEntry,
+  getRecentDateList,
   getTodayLocalDate,
   getVisibleTabsForRole,
   isStudentOnlyLinkLocation,
@@ -60,6 +65,13 @@ const LS_STUDENTS_KEY = 'jurnal7k_demo_students_v1';
 const LS_ENTRIES_KEY = 'jurnal7k_demo_entries_v1';
 const LS_REGISTERED_KEY = 'jurnal7k_registered_students_v1';
 const LS_ACTIVE_UID_KEY = 'jurnal7k_demo_active_uid_v1';
+const LS_PIN_SESSION_KEY = 'jurnal7k_active_pin_session_v1';
+
+interface ActivePinSession {
+  uid: string;
+  credId: string;
+  regId: string;
+}
 
 type SessionMode = 'login' | 'demo_student' | 'demo_admin' | 'cloud' | 'hosting_preview';
 
@@ -146,6 +158,25 @@ function MainApp() {
     } catch {
       return DEMO_STUDENTS[0].uid;
     }
+  });
+  const [activePinSession, setActivePinSession] = useState<ActivePinSession | null>(() => {
+    try {
+      const raw = localStorage.getItem(LS_PIN_SESSION_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<ActivePinSession>;
+        if (
+          typeof parsed.uid === 'string' &&
+          typeof parsed.credId === 'string' &&
+          typeof parsed.regId === 'string' &&
+          /^cred_[a-f0-9]{64}$/.test(parsed.credId)
+        ) {
+          return { uid: parsed.uid, credId: parsed.credId, regId: parsed.regId };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return null;
   });
 
   // Cloud state (when signed in)
@@ -251,6 +282,18 @@ function MainApp() {
     }
   }, [activeDemoUid]);
 
+  useEffect(() => {
+    try {
+      if (activePinSession) {
+        localStorage.setItem(LS_PIN_SESSION_KEY, JSON.stringify(activePinSession));
+      } else {
+        localStorage.removeItem(LS_PIN_SESSION_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }, [activePinSession]);
+
   // Initialize Firestore connection test & auth listener
   useEffect(() => {
     testFirestoreConnection();
@@ -355,7 +398,7 @@ function MainApp() {
     return () => unsub();
   }, []);
 
-  // Subscribe to student's own entries & profile in real time when signed in
+  // Subscribe to student's own entries & profile in real time when signed in via Google
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
     const unsubEntries = subscribeStudentEntries(
@@ -382,6 +425,40 @@ function MainApp() {
       unsubProfile();
     };
   }, [authReady, firebaseUser]);
+
+  // Fetch recent cloud entries for PIN-authenticated students so history stays in sync across devices
+  useEffect(() => {
+    if (isCloudMode || sessionMode !== 'demo_student' || !activePinSession) return;
+    if (activePinSession.uid !== activeStudent.uid) return;
+    let cancelled = false;
+    const dates = Array.from(
+      new Set([...getRecentDateList(getTodayLocalDate(), 14), selectedDate])
+    );
+    fetchPinStudentEntriesForDates(activePinSession.credId, dates)
+      .then((cloudPinEntries) => {
+        if (cancelled || cloudPinEntries.length === 0) return;
+        setDemoEntries((prev) => {
+          const next = [...prev];
+          for (const remote of cloudPinEntries) {
+            const idx = next.findIndex(
+              (e) => e.studentUid === remote.studentUid && e.tanggal === remote.tanggal
+            );
+            if (idx >= 0) {
+              next[idx] = remote;
+            } else {
+              next.push(remote);
+            }
+          }
+          return next;
+        });
+      })
+      .catch(() => {
+        // Ignore transient network errors when refreshing PIN history
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isCloudMode, sessionMode, activePinSession, activeStudent.uid, selectedDate]);
 
   // Manual refresh / mirror helper for admin data
   const refreshAdminCloudData = useCallback(async () => {
@@ -489,6 +566,7 @@ function MainApp() {
 
   const handleGoogleLogin = async (role: UserRole) => {
     intendedRoleRef.current = role;
+    setActivePinSession(null);
     setAuthLoading(true);
     setAuthError(null);
     try {
@@ -513,21 +591,52 @@ function MainApp() {
     for (const r of adminRegisteredStudents) mergedPoolMap.set(r.id, r);
     const localPool = Array.from(mergedPoolMap.values());
 
-    let matchedStudent: RegisteredStudent | null = null;
     const localResult = authenticateRegisteredStudent(identifier, pin, localPool);
+    let matchedStudent: RegisteredStudent | null = null;
+    let cloudCredMatch: { student: RegisteredStudent; credId: string } | null = null;
+
     if (localResult.ok) {
       matchedStudent = localResult.student;
+      const variants = buildStudentCredentialVariants(
+        localResult.student.username,
+        pin,
+        localResult.student.email
+      );
+      cloudCredMatch = await fetchStudentCredentialByVariants(variants);
     } else if (identifier.trim() && pin.trim()) {
-      // Cross-device fallback: look up salted SHA-256(identifier:pin) in Firestore /student_credentials
-      matchedStudent = await fetchStudentCredentialByLogin(identifier, pin);
-      if (!matchedStudent) {
+      // Cross-device lookup: SHA-256(identifier:pin) in /student_credentials
+      cloudCredMatch = await fetchStudentCredentialByLogin(identifier, pin);
+      if (!cloudCredMatch) {
         return localResult.error;
       }
+      matchedStudent = cloudCredMatch.student;
     } else {
       return localResult.error;
     }
 
-    const profile = toStudentProfileFromRegistered(matchedStudent, demoStudents);
+    let profile: StudentProfile;
+    if (cloudCredMatch) {
+      const regId = cloudCredMatch.student.id || matchedStudent.id;
+      const canonicalUid = `reg_${regId}`;
+      profile = {
+        uid: canonicalUid,
+        nama: matchedStudent.nama || cloudCredMatch.student.nama,
+        kelas: matchedStudent.kelas || cloudCredMatch.student.kelas,
+        nisn: matchedStudent.nisn || matchedStudent.username,
+        agamaMode: matchedStudent.agamaMode,
+        agamaLabel: matchedStudent.agamaLabel,
+        email: matchedStudent.email || '',
+      };
+      setActivePinSession({
+        uid: canonicalUid,
+        credId: cloudCredMatch.credId,
+        regId,
+      });
+    } else {
+      profile = toStudentProfileFromRegistered(matchedStudent, demoStudents);
+      setActivePinSession(null);
+    }
+
     setDemoStudents((prev) => {
       const exists = prev.some((s) => s.uid === profile.uid);
       if (exists) {
@@ -552,12 +661,14 @@ function MainApp() {
         setAuthLoading(false);
       }
     }
+    setActivePinSession(null);
     setSessionMode('login');
     setFeedback(null);
     setAuthError(null);
   };
 
   const handleEnterDemoStudent = (uid: string) => {
+    setActivePinSession(null);
     if (uid) setActiveDemoUid(uid);
     setSessionMode('demo_student');
     setActiveTab('jurnal');
@@ -565,6 +676,7 @@ function MainApp() {
   };
 
   const handleEnterDemoAdmin = () => {
+    setActivePinSession(null);
     setSessionMode('demo_admin');
     setActiveTab('admin');
     setFeedback(null);
@@ -583,6 +695,7 @@ function MainApp() {
       url.searchParams.set('mode', 'siswa');
       window.history.pushState({}, '', url.toString());
     }
+    setActivePinSession(null);
     setIsStudentLinkMode(true);
     setSessionMode('login');
     setActiveTab('jurnal');
@@ -616,6 +729,10 @@ function MainApp() {
     }
   };
 
+  const hasCloudPinSync = Boolean(
+    !isCloudMode && activePinSession && activePinSession.uid === activeStudent.uid
+  );
+
   const handleSaveJournal = async () => {
     if (!draftEntry) return;
     const entryToSave: JournalEntry = {
@@ -643,9 +760,33 @@ function MainApp() {
           type: 'success',
           text: 'Jurnal berhasil disimpan ke database sekolah!',
         });
+      } else if (activePinSession && activePinSession.uid === activeStudent.uid) {
+        const savedCloudEntry = await savePinJournalEntryToCloud(
+          entryToSave,
+          activeStudent,
+          activePinSession.credId,
+          activePinSession.regId
+        );
+        setDemoEntries((prev) => {
+          const idx = prev.findIndex(
+            (e) => e.studentUid === savedCloudEntry.studentUid && e.tanggal === savedCloudEntry.tanggal
+          );
+          if (idx >= 0) {
+            const copy = [...prev];
+            copy[idx] = savedCloudEntry;
+            return copy;
+          }
+          return [savedCloudEntry, ...prev];
+        });
+        setFeedback({
+          type: 'success',
+          text: 'Jurnal berhasil disimpan ke Firebase & langsung masuk ke Rekap Admin!',
+        });
       } else {
         setDemoEntries((prev) => {
-          const idx = prev.findIndex((e) => e.id === entryToSave.id);
+          const idx = prev.findIndex(
+            (e) => e.id === entryToSave.id || (e.studentUid === entryToSave.studentUid && e.tanggal === entryToSave.tanggal)
+          );
           if (idx >= 0) {
             const copy = [...prev];
             copy[idx] = entryToSave;
@@ -655,16 +796,24 @@ function MainApp() {
         });
         setFeedback({
           type: 'success',
-          text: 'Jurnal berhasil disimpan di perangkat ini! Untuk masuk langsung ke Firebase Console & HP Admin, login juga lewat Google / belajar.id terdaftar.',
+          text: 'Jurnal berhasil disimpan di perangkat ini (mode contoh lokal). Untuk sinkron ke HP Admin, login memakai akun siswa atau Google yang didaftarkan Admin.',
         });
       }
     } catch (err) {
+      let detail = '';
+      if (err instanceof Error) {
+        try {
+          const parsed = JSON.parse(err.message) as { error?: string };
+          detail = parsed.error || err.message;
+        } catch {
+          detail = err.message;
+        }
+      }
       setFeedback({
         type: 'error',
-        text:
-          err instanceof Error
-            ? 'Gagal menyimpan jurnal ke server. Pastikan koneksi dan login Google aktif.'
-            : 'Gagal menyimpan jurnal.',
+        text: detail
+          ? `Gagal menyimpan jurnal ke Firebase: ${detail}`
+          : 'Gagal menyimpan jurnal ke server. Pastikan koneksi internet aktif dan coba lagi.',
       });
     } finally {
       setSaving(false);
@@ -831,10 +980,14 @@ function MainApp() {
             <StudentIdentityBar
               student={activeStudent}
               isDemoMode={!isCloudMode}
+              hasCloudPinSync={hasCloudPinSync}
               isStudentLinkMode={isStudentLinkMode}
               needsOnboarding={needsOnboarding}
               demoStudents={demoStudents}
-              onSwitchDemoStudent={(uid) => setActiveDemoUid(uid)}
+              onSwitchDemoStudent={(uid) => {
+                setActivePinSession(null);
+                setActiveDemoUid(uid);
+              }}
               onSaveProfile={handleSaveProfile}
             />
             <JournalForm

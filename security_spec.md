@@ -24,3 +24,9 @@
 11. **PII Cross-Read**: Student `uid_A` attempting `get` on `/students/uid_B` or `/registered_students/email_other_student` -> `PERMISSION_DENIED`.
 12. **Blanket List Query Scraping**: Student `uid_A` or unauthenticated caller listing `/journal_entries` without scoping to `studentUid == uid_A`, listing `/registered_students`, or listing `/student_credentials` -> `PERMISSION_DENIED`.
 13. **Unregistered Student Cloud Signup**: Random signed-in Google user not present in `/registered_students` attempting to create `/students/{uid}` -> `PERMISSION_DENIED`.
+14. **Forged / Deactivated PIN Credential Journal Write**: Attacker attempting to write `/pin_journal_entries/cred_<random>_2026-12-03` or writing for a mismatched `regId` / `studentUid` -> `PERMISSION_DENIED`.
+15. **PIN Journal List Scraping**: Non-admin attempting `list` on `/pin_journal_entries` -> `PERMISSION_DENIED`.
+
+### Added Invariant
+9. **Credential-Keyed PIN Student Journal Entries**: `/pin_journal_entries/{entryId}` enforces exact document ID format `^cred_[a-f0-9]{64}_\d{4}-\d{2}-\d{2}$` (`80` chars), binds `credId == entryId[0:69]` and `tanggal == entryId[70:80]`, verifies via `get()` on create/update that `/student_credentials/{credId}` exists with `active == true` and matching `regId`/`studentUid == 'reg_' + regId`, forbids non-admin `list`, and restricts `delete` to `isAdmin()`.
+

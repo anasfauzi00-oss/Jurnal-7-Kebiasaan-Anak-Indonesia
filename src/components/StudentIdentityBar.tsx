@@ -6,6 +6,7 @@ import { validateStudentProfile } from '../utils/journalLogic';
 interface StudentIdentityBarProps {
   student: StudentProfile;
   isDemoMode: boolean;
+  hasCloudPinSync?: boolean;
   isStudentLinkMode?: boolean;
   needsOnboarding?: boolean;
   demoStudents?: StudentProfile[];
@@ -18,6 +19,7 @@ const NON_ISLAM_OPTIONS = ['Kristen', 'Katolik', 'Hindu', 'Buddha', 'Konghucu', 
 export function StudentIdentityBar({
   student,
   isDemoMode,
+  hasCloudPinSync = false,
   isStudentLinkMode = false,
   needsOnboarding = false,
   demoStudents = [],
@@ -101,11 +103,13 @@ export function StudentIdentityBar({
               <span className="text-sm text-slate-600">{student.agamaLabel}</span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              {isDemoMode
-                ? isStudentLinkMode
-                  ? `Akun Terdaftar Admin · ${student.nisn ? `NISN ${student.nisn} · ` : ''}Data masuk ke Rekap Admin`
-                  : 'Mode Pratinjau Lokal (Masuk Google untuk sinkronisasi antar-HP ke database sekolah)'
-                : `Tersinkronisasi Cloud · ${student.email || 'Akun Siswa'}`}
+              {hasCloudPinSync
+                ? `Tersinkronisasi Cloud · ${student.nisn ? `NISN ${student.nisn} · ` : ''}Data langsung masuk ke Firebase & Rekap Admin`
+                : isDemoMode
+                  ? isStudentLinkMode
+                    ? `Akun Lokal Perangkat · ${student.nisn ? `NISN ${student.nisn} · ` : ''}Simpan ke penyimpanan lokal`
+                    : 'Mode Pratinjau Lokal (Masuk akun terdaftar / Google untuk sinkronisasi ke database sekolah)'
+                  : `Tersinkronisasi Cloud · ${student.email || 'Akun Siswa'}`}
             </p>
           </div>
         </div>

@@ -41,8 +41,10 @@ import type { JournalEntry, RegisteredStudent, StudentProfile } from '../types/j
 import {
   ADMIN_BOOTSTRAP_EMAIL,
   buildFirebaseConsoleDatabaseUrl,
+  buildPinJournalEntryId,
   buildStudentCredentialId,
   computeHabitStatus,
+  isValidDateFormat,
   normalizeEmailDocId,
   resolveFirebaseDatabaseEngine,
 } from '../utils/journalLogic';
@@ -531,22 +533,37 @@ export async function fetchRegisteredStudents(): Promise<RegisteredStudent[]> {
   }
 }
 
-export async function fetchStudentCredentialByLogin(
-  identifier: string,
-  pin: string
-): Promise<RegisteredStudent | null> {
-  const cleanId = identifier.trim().toLowerCase();
-  const cleanPin = pin.trim();
-  if (!cleanId || !cleanPin) return null;
+export interface StudentCredentialAuthResult {
+  student: RegisteredStudent;
+  credId: string;
+}
 
-  const candidateIds = new Set<string>([cleanId]);
-  if (/^\d+$/.test(cleanId)) {
-    const noZero = cleanId.replace(/^0+/, '');
-    if (noZero) candidateIds.add(noZero);
-  }
+function mapCredentialDocToStudent(
+  data: Record<string, any>,
+  credId: string
+): RegisteredStudent {
+  return {
+    id: String(data.regId ?? data.id ?? credId),
+    username: String(data.username ?? ''),
+    nama: String(data.nama ?? ''),
+    kelas: String(data.kelas ?? ''),
+    nisn: String(data.nisn ?? data.username ?? ''),
+    email: '',
+    pinHash: '',
+    agamaMode: data.agamaMode === 'non_islam' ? 'non_islam' : 'islam',
+    agamaLabel: String(data.agamaLabel ?? 'Islam'),
+    active: Boolean(data.active ?? true),
+    createdByEmail: ADMIN_BOOTSTRAP_EMAIL,
+  };
+}
 
-  for (const cand of candidateIds) {
-    const credId = buildStudentCredentialId(cand, cleanPin);
+export async function fetchStudentCredentialByVariants(
+  credIds: string[]
+): Promise<StudentCredentialAuthResult | null> {
+  const uniqueIds = Array.from(
+    new Set(credIds.filter((cid) => /^cred_[a-f0-9]{64}$/.test(cid)))
+  );
+  for (const credId of uniqueIds) {
     try {
       if (rtdb) {
         const snap = await rtdbGet(rtdbRef(rtdb, `student_credentials/${credId}`));
@@ -554,17 +571,8 @@ export async function fetchStudentCredentialByLogin(
           const data = snap.val() as Record<string, any>;
           if (data.active === false) continue;
           return {
-            id: String(data.regId ?? data.id ?? credId),
-            username: String(data.username ?? ''),
-            nama: String(data.nama ?? ''),
-            kelas: String(data.kelas ?? ''),
-            nisn: String(data.nisn ?? data.username ?? ''),
-            email: '',
-            pinHash: '',
-            agamaMode: data.agamaMode === 'non_islam' ? 'non_islam' : 'islam',
-            agamaLabel: String(data.agamaLabel ?? 'Islam'),
-            active: Boolean(data.active ?? true),
-            createdByEmail: ADMIN_BOOTSTRAP_EMAIL,
+            credId,
+            student: mapCredentialDocToStudent(data, credId),
           };
         }
         continue;
@@ -575,17 +583,8 @@ export async function fetchStudentCredentialByLogin(
         const data = snap.data();
         if (data.active === false) continue;
         return {
-          id: String(data.regId ?? data.id ?? credId),
-          username: String(data.username ?? ''),
-          nama: String(data.nama ?? ''),
-          kelas: String(data.kelas ?? ''),
-          nisn: String(data.nisn ?? data.username ?? ''),
-          email: '',
-          pinHash: '',
-          agamaMode: data.agamaMode === 'non_islam' ? 'non_islam' : 'islam',
-          agamaLabel: String(data.agamaLabel ?? 'Islam'),
-          active: Boolean(data.active ?? true),
-          createdByEmail: ADMIN_BOOTSTRAP_EMAIL,
+          credId,
+          student: mapCredentialDocToStudent(data, credId),
         };
       }
     } catch {
@@ -593,6 +592,154 @@ export async function fetchStudentCredentialByLogin(
     }
   }
   return null;
+}
+
+export async function fetchStudentCredentialByLogin(
+  identifier: string,
+  pin: string
+): Promise<StudentCredentialAuthResult | null> {
+  const cleanId = identifier.trim().toLowerCase();
+  const cleanPin = pin.trim();
+  if (!cleanId || !cleanPin) return null;
+
+  const candidateIds = new Set<string>([cleanId]);
+  if (/^\d+$/.test(cleanId)) {
+    const noZero = cleanId.replace(/^0+/, '');
+    if (noZero) candidateIds.add(noZero);
+  }
+
+  const credIds = Array.from(candidateIds).map((cand) =>
+    buildStudentCredentialId(cand, cleanPin)
+  );
+  return fetchStudentCredentialByVariants(credIds);
+}
+
+export async function savePinJournalEntryToCloud(
+  entry: JournalEntry,
+  profile: StudentProfile,
+  credId: string,
+  regId: string
+): Promise<JournalEntry> {
+  const cleanCredId = credId.trim();
+  const cleanRegId = regId.trim().slice(0, 160);
+  const pinEntryId = buildPinJournalEntryId(cleanCredId, entry.tanggal);
+  if (!pinEntryId || !cleanRegId) {
+    throw new Error('Kredensial akun siswa tidak valid untuk sinkronisasi server.');
+  }
+
+  const path = `pin_journal_entries/${pinEntryId}`;
+  const status = computeHabitStatus(entry);
+  const canonicalStudentUid = `reg_${cleanRegId}`;
+  const safeNama = profile.nama.trim().slice(0, 100);
+  const safeKelas = profile.kelas.trim().slice(0, 30);
+
+  const basePayload = {
+    id: pinEntryId,
+    credId: cleanCredId,
+    regId: cleanRegId,
+    studentUid: canonicalStudentUid,
+    studentNama: safeNama.length >= 2 ? safeNama : 'Siswa',
+    studentKelas: safeKelas.length >= 1 ? safeKelas : '7A',
+    tanggal: entry.tanggal,
+    bangunPagiJam: entry.bangunPagiJam.slice(0, 10),
+    bangunPagiDone: Boolean(entry.bangunPagiDone),
+    ibadahMode: entry.ibadahMode,
+    ibadahIslam: {
+      subuh: Boolean(entry.ibadahIslam.subuh),
+      duhur: Boolean(entry.ibadahIslam.duhur),
+      ashar: Boolean(entry.ibadahIslam.ashar),
+      magrib: Boolean(entry.ibadahIslam.magrib),
+      isya: Boolean(entry.ibadahIslam.isya),
+    },
+    ibadahNonIslam: {
+      agama: entry.ibadahNonIslam.agama.trim().slice(0, 40),
+      terlaksana: Boolean(entry.ibadahNonIslam.terlaksana),
+      kegiatan: entry.ibadahNonIslam.kegiatan.trim().slice(0, 250),
+      jam: entry.ibadahNonIslam.jam.trim().slice(0, 10),
+    },
+    olahragaTanggal: (isValidDateFormat(entry.olahragaTanggal) ? entry.olahragaTanggal : entry.tanggal).slice(0, 10),
+    olahragaKegiatan: entry.olahragaKegiatan.trim().slice(0, 200),
+    olahragaDone: Boolean(entry.olahragaDone),
+    membacaTanggal: (isValidDateFormat(entry.membacaTanggal) ? entry.membacaTanggal : entry.tanggal).slice(0, 10),
+    membacaKegiatan: entry.membacaKegiatan.trim().slice(0, 250),
+    membacaDone: Boolean(entry.membacaDone),
+    makanTanggal: (isValidDateFormat(entry.makanTanggal) ? entry.makanTanggal : entry.tanggal).slice(0, 10),
+    makanPagi: Boolean(entry.makanPagi),
+    makanPagiMenu: entry.makanPagiMenu.trim().slice(0, 120),
+    makanSiang: Boolean(entry.makanSiang),
+    makanSiangMenu: entry.makanSiangMenu.trim().slice(0, 120),
+    makanMalam: Boolean(entry.makanMalam),
+    makanMalamMenu: entry.makanMalamMenu.trim().slice(0, 120),
+    bermasyarakatTanggal: (isValidDateFormat(entry.bermasyarakatTanggal) ? entry.bermasyarakatTanggal : entry.tanggal).slice(0, 10),
+    bermasyarakatKegiatan: entry.bermasyarakatKegiatan.trim().slice(0, 250),
+    bermasyarakatDone: Boolean(entry.bermasyarakatDone),
+    tidurCepatJam: entry.tidurCepatJam.slice(0, 10),
+    tidurCepatDone: Boolean(entry.tidurCepatDone),
+    completedCount: status.completedCount,
+  };
+
+  try {
+    if (rtdb) {
+      const targetRef = rtdbRef(rtdb, path);
+      let createdAtValue: unknown = rtdbServerTimestamp();
+      try {
+        const existing = await rtdbGet(targetRef);
+        if (existing.exists() && existing.val()?.createdAt) {
+          createdAtValue = existing.val().createdAt;
+        }
+      } catch {
+        // Non-existent node in RTDB may throw permission-denied on pre-read
+      }
+      await rtdbSet(targetRef, {
+        ...basePayload,
+        createdAt: createdAtValue,
+        updatedAt: rtdbServerTimestamp(),
+      });
+      return mapDocToJournalEntry(basePayload);
+    }
+
+    const ref = doc(db, 'pin_journal_entries', pinEntryId);
+    const existing = await getDoc(ref);
+    await setDoc(ref, {
+      ...basePayload,
+      createdAt: existing.exists() ? existing.data().createdAt : serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return mapDocToJournalEntry(basePayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchPinStudentEntriesForDates(
+  credId: string,
+  dates: string[]
+): Promise<JournalEntry[]> {
+  const cleanCredId = credId.trim();
+  if (!/^cred_[a-f0-9]{64}$/.test(cleanCredId)) return [];
+  const validDates = Array.from(new Set(dates.filter((d) => isValidDateFormat(d))));
+  if (validDates.length === 0) return [];
+
+  const results = await Promise.all(
+    validDates.map(async (tanggal) => {
+      const pinEntryId = buildPinJournalEntryId(cleanCredId, tanggal);
+      if (!pinEntryId) return null;
+      try {
+        if (rtdb) {
+          const snap = await rtdbGet(rtdbRef(rtdb, `pin_journal_entries/${pinEntryId}`));
+          if (!snap.exists()) return null;
+          return mapDocToJournalEntry(snap.val() as Record<string, any>);
+        }
+        const snap = await getDoc(doc(db, 'pin_journal_entries', pinEntryId));
+        if (!snap.exists()) return null;
+        return mapDocToJournalEntry(snap.data());
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  return results.filter((item): item is JournalEntry => item !== null);
 }
 
 export async function upsertRegisteredStudent(
@@ -891,6 +1038,20 @@ export interface AdminDataCallbacks {
   onAdmins?: (admins: AdminRecord[]) => void;
 }
 
+function mergeJournalEntryLists(
+  primary: JournalEntry[],
+  secondary: JournalEntry[]
+): JournalEntry[] {
+  const byKey = new Map<string, JournalEntry>();
+  for (const e of secondary) {
+    byKey.set(`${e.studentUid}::${e.tanggal}`, e);
+  }
+  for (const e of primary) {
+    byKey.set(`${e.studentUid}::${e.tanggal}`, e);
+  }
+  return Array.from(byKey.values());
+}
+
 export function subscribeAllAdminData(
   isBootstrappedAdmin: boolean,
   callbacks: AdminDataCallbacks,
@@ -903,6 +1064,12 @@ export function subscribeAllAdminData(
     callbacks.onAdmins?.([]);
     return () => {};
   }
+
+  let googleEntries: JournalEntry[] = [];
+  let pinEntries: JournalEntry[] = [];
+  const emitMergedEntries = () => {
+    callbacks.onEntries(mergeJournalEntryLists(googleEntries, pinEntries));
+  };
 
   if (rtdb) {
     const unsubs: Unsubscribe[] = [];
@@ -934,15 +1101,40 @@ export function subscribeAllAdminData(
         rtdbRef(rtdb, 'journal_entries'),
         (snap) => {
           if (!snap.exists()) {
-            callbacks.onEntries([]);
+            googleEntries = [];
+            emitMergedEntries();
             return;
           }
           const val = snap.val() as Record<string, Record<string, any>>;
-          callbacks.onEntries(Object.values(val).map((data) => mapDocToJournalEntry(data)));
+          googleEntries = Object.values(val).map((data) => mapDocToJournalEntry(data));
+          emitMergedEntries();
         },
         (err) => {
           try {
             handleFirestoreError(err, OperationType.LIST, 'journal_entries');
+          } catch (wrapped) {
+            onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+          }
+        }
+      )
+    );
+
+    unsubs.push(
+      onValue(
+        rtdbRef(rtdb, 'pin_journal_entries'),
+        (snap) => {
+          if (!snap.exists()) {
+            pinEntries = [];
+            emitMergedEntries();
+            return;
+          }
+          const val = snap.val() as Record<string, Record<string, any>>;
+          pinEntries = Object.values(val).map((data) => mapDocToJournalEntry(data));
+          emitMergedEntries();
+        },
+        (err) => {
+          try {
+            handleFirestoreError(err, OperationType.LIST, 'pin_journal_entries');
           } catch (wrapped) {
             onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
           }
@@ -1028,11 +1220,29 @@ export function subscribeAllAdminData(
     onSnapshot(
       collection(db, 'journal_entries'),
       (snap) => {
-        callbacks.onEntries(snap.docs.map((d) => mapDocToJournalEntry(d.data())));
+        googleEntries = snap.docs.map((d) => mapDocToJournalEntry(d.data()));
+        emitMergedEntries();
       },
       (err) => {
         try {
           handleFirestoreError(err, OperationType.LIST, 'journal_entries');
+        } catch (wrapped) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+      }
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      collection(db, 'pin_journal_entries'),
+      (snap) => {
+        pinEntries = snap.docs.map((d) => mapDocToJournalEntry(d.data()));
+        emitMergedEntries();
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'pin_journal_entries');
         } catch (wrapped) {
           onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
         }
@@ -1097,8 +1307,10 @@ export async function fetchAllAdminData(): Promise<{
 }> {
   const studentsPath = 'students';
   const entriesPath = 'journal_entries';
+  const pinEntriesPath = 'pin_journal_entries';
   let students: StudentProfile[] = [];
-  let entries: JournalEntry[] = [];
+  let googleEntries: JournalEntry[] = [];
+  let pinEntries: JournalEntry[] = [];
   let registeredStudents: RegisteredStudent[] = [];
 
   if (rtdb) {
@@ -1116,10 +1328,20 @@ export async function fetchAllAdminData(): Promise<{
       const eSnap = await rtdbGet(rtdbRef(rtdb, entriesPath));
       if (eSnap.exists()) {
         const val = eSnap.val() as Record<string, Record<string, any>>;
-        entries = Object.values(val).map((data) => mapDocToJournalEntry(data));
+        googleEntries = Object.values(val).map((data) => mapDocToJournalEntry(data));
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, entriesPath);
+    }
+
+    try {
+      const pSnap = await rtdbGet(rtdbRef(rtdb, pinEntriesPath));
+      if (pSnap.exists()) {
+        const val = pSnap.val() as Record<string, Record<string, any>>;
+        pinEntries = Object.values(val).map((data) => mapDocToJournalEntry(data));
+      }
+    } catch {
+      pinEntries = [];
     }
 
     try {
@@ -1128,7 +1350,11 @@ export async function fetchAllAdminData(): Promise<{
       registeredStudents = [];
     }
 
-    return { students, entries, registeredStudents };
+    return {
+      students,
+      entries: mergeJournalEntryLists(googleEntries, pinEntries),
+      registeredStudents,
+    };
   }
 
   try {
@@ -1140,9 +1366,16 @@ export async function fetchAllAdminData(): Promise<{
 
   try {
     const eSnap = await getDocs(collection(db, entriesPath));
-    entries = eSnap.docs.map((d) => mapDocToJournalEntry(d.data()));
+    googleEntries = eSnap.docs.map((d) => mapDocToJournalEntry(d.data()));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, entriesPath);
+  }
+
+  try {
+    const pSnap = await getDocs(collection(db, pinEntriesPath));
+    pinEntries = pSnap.docs.map((d) => mapDocToJournalEntry(d.data()));
+  } catch {
+    pinEntries = [];
   }
 
   try {
@@ -1151,7 +1384,11 @@ export async function fetchAllAdminData(): Promise<{
     registeredStudents = [];
   }
 
-  return { students, entries, registeredStudents };
+  return {
+    students,
+    entries: mergeJournalEntryLists(googleEntries, pinEntries),
+    registeredStudents,
+  };
 }
 
 export async function fetchAdminUsers(): Promise<AdminRecord[]> {
