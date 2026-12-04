@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Copy, Database, ExternalLink, Server, Smartphone } from 'lucide-react';
+import rtdbRulesRaw from '../../database.rules.json?raw';
 import { ACTIVE_DATABASE_INFO } from '../lib/firebase';
 import { buildStudentLinkUrl } from '../utils/journalLogic';
 
@@ -9,6 +10,7 @@ export function HostingGuideView() {
   const studentShareUrl = buildStudentLinkUrl(origin);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedWa, setCopiedWa] = useState(false);
+  const [copiedRtdbRules, setCopiedRtdbRules] = useState(false);
 
   const handleCopyUrl = async () => {
     try {
@@ -27,6 +29,16 @@ export function HostingGuideView() {
       await navigator.clipboard.writeText(waMessage);
       setCopiedWa(true);
       setTimeout(() => setCopiedWa(false), 2500);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCopyRtdbRules = async () => {
+    try {
+      await navigator.clipboard.writeText(rtdbRulesRaw);
+      setCopiedRtdbRules(true);
+      setTimeout(() => setCopiedRtdbRules(false), 2500);
     } catch {
       // ignore
     }
@@ -231,15 +243,15 @@ export function HostingGuideView() {
                 Di Firebase Console, pilih menu <strong>Firestore Database</strong> lalu ganti dropdown database dari{' '}
                 <code className="font-mono text-xs">(default)</code> ke{' '}
                 <code className="font-mono text-xs">{ACTIVE_DATABASE_INFO.firestoreDatabaseId}</code> agar tabel{' '}
-                <strong>students</strong>, <strong>journal_entries</strong>, dan <strong>registered_students</strong> terlihat.
+                <strong>students</strong>, <strong>journal_entries</strong>, dan <strong>pin_journal_entries</strong> terlihat.
               </li>
               <li>
-                Siswa yang login lewat <strong>Google / belajar.id</strong> langsung tersinkron otomatis ke Firebase Console dan Rekap Admin secara real-time.
+                Siswa yang login lewat <strong>Username/NISN &amp; PIN</strong> maupun <strong>Google / belajar.id</strong> langsung tersinkron otomatis ke Firebase Console dan Rekap Admin secara real-time.
               </li>
             </ol>
           </div>
 
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
             <h3 className="font-semibold text-slate-900">
               B. Memakai Firebase Realtime Database (RTDB) Sendiri
             </h3>
@@ -249,12 +261,22 @@ export function HostingGuideView() {
                 <code className="font-mono text-xs">https://proyek-default-rtdb.firebaseio.com</code>).
               </li>
               <li>
-                Salin isi file <code className="font-mono text-xs">database.rules.json</code> di proyek ini ke tab <strong>Rules</strong> di Realtime Database agar akses Admin &amp; siswa tetap aman.
+                Wajib tempel isi aturan terbaru ke tab <strong>Rules</strong> di Realtime Database lalu klik <strong>Publish</strong> agar siswa PIN dapat menyimpan ke <code className="font-mono text-xs">pin_journal_entries</code> dan langsung masuk ke Admin:
               </li>
               <li>
-                Tambahkan variabel <code className="font-mono text-xs">VITE_FIREBASE_DATABASE_URL</code> di pengaturan Environment Vercel/Netlify atau file <code className="font-mono text-xs">.env</code>, maka aplikasi otomatis beralih ke Firebase Realtime Database.
+                Tambahkan variabel <code className="font-mono text-xs">VITE_FIREBASE_DATABASE_URL</code> di pengaturan Environment Vercel/Netlify atau file <code className="font-mono text-xs">.env</code>, lalu redeploy.
               </li>
             </ol>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleCopyRtdbRules}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[38px] text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-xl transition-colors"
+              >
+                {copiedRtdbRules ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+                <span>{copiedRtdbRules ? 'Aturan RTDB Disalin!' : 'Salin Aturan database.rules.json'}</span>
+              </button>
+            </div>
           </div>
         </div>
       </section>

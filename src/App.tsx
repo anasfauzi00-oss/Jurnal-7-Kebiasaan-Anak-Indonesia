@@ -187,6 +187,7 @@ function MainApp() {
   const [adminRegisteredStudents, setAdminRegisteredStudents] = useState<RegisteredStudent[]>([]);
   const [adminRecords, setAdminRecords] = useState<AdminRecord[]>([]);
   const [adminLoading, setAdminLoading] = useState(false);
+  const [adminSyncError, setAdminSyncError] = useState<string | null>(null);
 
   // Form working state
   const [draftEntry, setDraftEntry] = useState<JournalEntry | null>(null);
@@ -392,6 +393,7 @@ function MainApp() {
         setAdminEntries([]);
         setAdminRegisteredStudents([]);
         setAdminRecords([]);
+        setAdminSyncError(null);
       }
       setAuthReady(true);
     });
@@ -466,6 +468,7 @@ function MainApp() {
     const isBootstrapped = firebaseUser?.email === ADMIN_BOOTSTRAP_EMAIL;
     if (!isBootstrapped) return;
     setAdminLoading(true);
+    setAdminSyncError(null);
     try {
       const [{ students, entries, registeredStudents }, adminsList] = await Promise.all([
         fetchAllAdminData(),
@@ -485,10 +488,9 @@ function MainApp() {
         });
       }
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal memuat data rekap admin.',
-      });
+      setAdminSyncError(
+        err instanceof Error ? err.message : 'Gagal memuat data rekap admin.'
+      );
     } finally {
       setAdminLoading(false);
     }
@@ -507,6 +509,7 @@ function MainApp() {
     }
     const isBootstrapped = firebaseUser?.email === ADMIN_BOOTSTRAP_EMAIL;
     setAdminLoading(true);
+    setAdminSyncError(null);
     const unsub = subscribeAllAdminData(
       isBootstrapped,
       {
@@ -517,6 +520,7 @@ function MainApp() {
         onEntries: (entries) => {
           setAdminEntries(entries);
           setAdminLoading(false);
+          setAdminSyncError(null);
         },
         onRegisteredStudents: (registeredStudents) => {
           setAdminRegisteredStudents(registeredStudents);
@@ -537,10 +541,9 @@ function MainApp() {
       },
       (err) => {
         setAdminLoading(false);
-        setFeedback({
-          type: 'error',
-          text: err instanceof Error ? err.message : 'Gagal menyinkronkan data rekap admin.',
-        });
+        setAdminSyncError(
+          err instanceof Error ? err.message : 'Gagal menyinkronkan data rekap admin.'
+        );
       }
     );
     return () => unsub();
@@ -801,6 +804,7 @@ function MainApp() {
       }
     } catch (err) {
       let detail = '';
+      let isPermDenied = false;
       if (err instanceof Error) {
         try {
           const parsed = JSON.parse(err.message) as { error?: string };
@@ -808,10 +812,15 @@ function MainApp() {
         } catch {
           detail = err.message;
         }
+        isPermDenied = /permission_denied|permission-denied|missing or insufficient permissions/i.test(
+          detail
+        );
       }
       setFeedback({
         type: 'error',
-        text: detail
+        text: isPermDenied
+          ? 'Gagal menyimpan ke Firebase: Izin database (pin_journal_entries) ditolak. Minta Admin memperbarui Rules Realtime Database di Firebase Console (salin dari database.rules.json terbaru lalu klik Publish).'
+          : detail
           ? `Gagal menyimpan jurnal ke Firebase: ${detail}`
           : 'Gagal menyimpan jurnal ke server. Pastikan koneksi internet aktif dan coba lagi.',
       });
@@ -1020,6 +1029,7 @@ function MainApp() {
             userEmail={firebaseUser?.email ?? null}
             userUid={firebaseUser?.uid ?? null}
             loading={adminLoading}
+            adminSyncError={adminSyncError}
             onRefreshCloud={refreshAdminCloudData}
             demoStudents={demoStudents}
             demoEntries={demoEntries}

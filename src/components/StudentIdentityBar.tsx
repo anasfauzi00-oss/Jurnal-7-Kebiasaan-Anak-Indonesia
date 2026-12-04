@@ -107,7 +107,7 @@ export function StudentIdentityBar({
                 ? `Tersinkronisasi Cloud · ${student.nisn ? `NISN ${student.nisn} · ` : ''}Data langsung masuk ke Firebase & Rekap Admin`
                 : isDemoMode
                   ? isStudentLinkMode
-                    ? `Akun Lokal Perangkat · ${student.nisn ? `NISN ${student.nisn} · ` : ''}Simpan ke penyimpanan lokal`
+                    ? `Belum tersinkron Cloud · ${student.nisn ? `NISN ${student.nisn} · ` : ''}Minta Admin menyimpan ulang akun/PIN Anda atau memperbarui Rules database`
                     : 'Mode Pratinjau Lokal (Masuk akun terdaftar / Google untuk sinkronisasi ke database sekolah)'
                   : `Tersinkronisasi Cloud · ${student.email || 'Akun Siswa'}`}
             </p>

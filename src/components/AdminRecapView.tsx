@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { ACTIVE_DATABASE_INFO, type AdminRecord } from '../lib/firebase';
+import rtdbRulesRaw from '../../database.rules.json?raw';
 import type {
   AgamaMode,
   JournalEntry,
@@ -55,6 +56,7 @@ interface AdminRecapViewProps {
   userEmail: string | null;
   userUid?: string | null;
   loading: boolean;
+  adminSyncError?: string | null;
   onRefreshCloud: () => void;
   demoStudents: StudentProfile[];
   demoEntries: JournalEntry[];
@@ -79,6 +81,7 @@ export function AdminRecapView({
   userEmail,
   userUid,
   loading,
+  adminSyncError = null,
   onRefreshCloud,
   demoStudents,
   demoEntries,
@@ -115,6 +118,7 @@ export function AdminRecapView({
   const [savingStudentReg, setSavingStudentReg] = useState(false);
   const [copiedStudentLink, setCopiedStudentLink] = useState(false);
   const [copiedStudentWa, setCopiedStudentWa] = useState(false);
+  const [copiedRtdbRules, setCopiedRtdbRules] = useState(false);
 
   // Excel import state
   const [excelFileName, setExcelFileName] = useState<string | null>(null);
@@ -396,6 +400,53 @@ export function AdminRecapView({
               </button>
             </div>
           </section>
+
+          {adminSyncError && isCloudMode && isAdminUser && (
+            <div
+              role="alert"
+              className="no-print bg-red-50 border border-red-200 rounded-2xl p-4 sm:p-5 space-y-3"
+            >
+              <div className="space-y-1">
+                <h2 className="text-sm font-semibold text-red-900">
+                  Sinkronisasi Jurnal Terkendala Izin Database ({ACTIVE_DATABASE_INFO.mode === 'rtdb' ? 'Realtime Database Rules' : 'Firestore Rules'})
+                </h2>
+                <p className="text-xs text-red-800 leading-relaxed">
+                  {ACTIVE_DATABASE_INFO.mode === 'rtdb'
+                    ? 'Aturan Realtime Database di Firebase Console belum memuat node pin_journal_entries terbaru. Salin aturan terbaru di bawah, tempel di Firebase Console > Realtime Database > tab Rules, lalu klik Publish agar jurnal siswa masuk ke Rekap Admin.'
+                    : `Terjadi kendala izin database: ${adminSyncError}`}
+                </p>
+              </div>
+              {ACTIVE_DATABASE_INFO.mode === 'rtdb' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(rtdbRulesRaw);
+                        setCopiedRtdbRules(true);
+                        setTimeout(() => setCopiedRtdbRules(false), 2500);
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-xl transition-colors"
+                  >
+                    {copiedRtdbRules ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+                    <span>{copiedRtdbRules ? 'Aturan RTDB Disalin!' : 'Salin Rules RTDB (database.rules.json)'}</span>
+                  </button>
+                  <a
+                    href={`${ACTIVE_DATABASE_INFO.consoleUrl}/rules`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] text-xs font-semibold text-red-900 bg-white border border-red-300 hover:bg-red-100 rounded-xl transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Buka Tab Rules di Firebase Console</span>
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 4-column KPI Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
