@@ -35,6 +35,7 @@ import {
   SCHOOL_NAME,
   aggregateStudentRecaps,
   buildRegisteredStudentDocId,
+  buildStudentCredentialVariants,
   buildStudentLinkUrl,
   computeHabitStatus,
   exportRecapToCsv,
@@ -60,8 +61,11 @@ interface AdminRecapViewProps {
   adminRecords?: AdminRecord[];
   onAddAdmin?: (record: AdminRecord) => Promise<void>;
   onRemoveAdmin?: (uid: string) => Promise<void>;
-  onSaveRegisteredStudent: (student: RegisteredStudent) => Promise<void> | void;
-  onImportRegisteredStudentsBatch: (students: RegisteredStudent[]) => Promise<void> | void;
+  onSaveRegisteredStudent: (student: RegisteredStudent, credentialIds?: string[]) => Promise<void> | void;
+  onImportRegisteredStudentsBatch: (
+    students: RegisteredStudent[],
+    credentialIdsByRecordId?: Record<string, string[]>
+  ) => Promise<void> | void;
   onDeleteRegisteredStudent: (id: string) => Promise<void> | void;
   onPreviewStudentLink?: () => void;
 }
@@ -756,7 +760,12 @@ export function AdminRecapView({
                   active: true,
                   createdByEmail: userEmail || ADMIN_BOOTSTRAP_EMAIL,
                 };
-                await onSaveRegisteredStudent(record);
+                const credentialIds = buildStudentCredentialVariants(
+                  cleanUsername,
+                  regPin,
+                  cleanEmail
+                );
+                await onSaveRegisteredStudent(record, credentialIds);
                 setRegNama('');
                 setRegKelas('');
                 setRegUsername('');
@@ -1043,7 +1052,10 @@ export function AdminRecapView({
                         setImportingExcel(true);
                         setRegFormMsg(null);
                         try {
-                          await onImportRegisteredStudentsBatch(excelPreview.validRecords);
+                          await onImportRegisteredStudentsBatch(
+                            excelPreview.validRecords,
+                            excelPreview.credentialIdsByRecordId
+                          );
                           const count = excelPreview.validRecords.length;
                           setExcelPreview(null);
                           setExcelFileName(null);

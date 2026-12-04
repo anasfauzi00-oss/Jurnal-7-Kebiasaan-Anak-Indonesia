@@ -26,6 +26,7 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import type { JournalEntry, RegisteredStudent, StudentProfile } from '../types/journal';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
+  buildStudentCredentialId,
   computeHabitStatus,
   normalizeEmailDocId,
 } from '../utils/journalLogic';
@@ -370,7 +371,52 @@ export async function fetchRegisteredStudents(): Promise<RegisteredStudent[]> {
   }
 }
 
-export async function upsertRegisteredStudent(record: RegisteredStudent): Promise<void> {
+export async function fetchStudentCredentialByLogin(
+  identifier: string,
+  pin: string
+): Promise<RegisteredStudent | null> {
+  const cleanId = identifier.trim().toLowerCase();
+  const cleanPin = pin.trim();
+  if (!cleanId || !cleanPin) return null;
+
+  const candidateIds = new Set<string>([cleanId]);
+  if (/^\d+$/.test(cleanId)) {
+    const noZero = cleanId.replace(/^0+/, '');
+    if (noZero) candidateIds.add(noZero);
+  }
+
+  for (const cand of candidateIds) {
+    const credId = buildStudentCredentialId(cand, cleanPin);
+    try {
+      const snap = await getDoc(doc(db, 'student_credentials', credId));
+      if (snap.exists()) {
+        const data = snap.data();
+        if (data.active === false) continue;
+        return {
+          id: String(data.regId ?? data.id ?? credId),
+          username: String(data.username ?? ''),
+          nama: String(data.nama ?? ''),
+          kelas: String(data.kelas ?? ''),
+          nisn: String(data.nisn ?? data.username ?? ''),
+          email: '',
+          pinHash: '',
+          agamaMode: data.agamaMode === 'non_islam' ? 'non_islam' : 'islam',
+          agamaLabel: String(data.agamaLabel ?? 'Islam'),
+          active: Boolean(data.active ?? true),
+          createdByEmail: ADMIN_BOOTSTRAP_EMAIL,
+        };
+      }
+    } catch {
+      // Non-existent doc with resource != null check returns permission-denied; treat as no match
+    }
+  }
+  return null;
+}
+
+export async function upsertRegisteredStudent(
+  record: RegisteredStudent,
+  credentialIds: string[] = []
+): Promise<void> {
   const path = `registered_students/${record.id}`;
   try {
     const ref = doc(db, 'registered_students', record.id);
@@ -391,29 +437,67 @@ export async function upsertRegisteredStudent(record: RegisteredStudent): Promis
       createdAt: createdAtValue,
       updatedAt: serverTimestamp(),
     });
+
+    for (const credId of credentialIds) {
+      if (!/^cred_[a-f0-9]{64}$/.test(credId)) continue;
+      const credRef = doc(db, 'student_credentials', credId);
+      const existingCred = await getDoc(credRef);
+      await setDoc(credRef, {
+        id: credId,
+        regId: record.id.trim().slice(0, 160),
+        username: record.username.trim().slice(0, 50),
+        nama: record.nama.trim().slice(0, 100),
+        kelas: record.kelas.trim().slice(0, 30),
+        nisn: record.nisn.trim().slice(0, 30),
+        agamaMode: record.agamaMode,
+        agamaLabel: record.agamaLabel.trim().slice(0, 40),
+        active: Boolean(record.active),
+        createdAt: existingCred.exists() ? existingCred.data().createdAt : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
-export async function upsertRegisteredStudentsBatch(records: RegisteredStudent[]): Promise<void> {
+export async function upsertRegisteredStudentsBatch(
+  records: RegisteredStudent[],
+  credentialIdsByRecordId: Record<string, string[]> = {}
+): Promise<void> {
   if (records.length === 0) return;
   const path = 'registered_students';
   try {
-    const existingSnap = await getDocs(collection(db, path));
-    const existingCreatedAtMap = new Map<string, unknown>();
-    existingSnap.docs.forEach((d) => {
-      existingCreatedAtMap.set(d.id, d.data().createdAt);
+    const ops: Array<{
+      ref: ReturnType<typeof doc>;
+      payload: Record<string, unknown>;
+    }> = [];
+
+    // Fetch existing docs individually (works for both bootstrapped and secondary admins)
+    const regSnaps = await Promise.all(
+      records.map((r) => getDoc(doc(db, 'registered_students', r.id)))
+    );
+
+    const allCredIds: string[] = [];
+    for (const rec of records) {
+      for (const cid of credentialIdsByRecordId[rec.id] ?? []) {
+        if (/^cred_[a-f0-9]{64}$/.test(cid)) allCredIds.push(cid);
+      }
+    }
+    const credSnaps = await Promise.all(
+      allCredIds.map((cid) => getDoc(doc(db, 'student_credentials', cid)))
+    );
+    const credCreatedMap = new Map<string, unknown>();
+    credSnaps.forEach((snap, idx) => {
+      if (snap.exists()) credCreatedMap.set(allCredIds[idx], snap.data().createdAt);
     });
 
-    const CHUNK_SIZE = 400;
-    for (let i = 0; i < records.length; i += CHUNK_SIZE) {
-      const chunk = records.slice(i, i + CHUNK_SIZE);
-      const batch = writeBatch(db);
-      for (const record of chunk) {
-        const ref = doc(db, path, record.id);
-        const existingCreatedAt = existingCreatedAtMap.get(record.id);
-        batch.set(ref, {
+    records.forEach((record, idx) => {
+      const existingReg = regSnaps[idx];
+      const regCreatedAt = existingReg.exists() ? existingReg.data().createdAt : serverTimestamp();
+      ops.push({
+        ref: doc(db, 'registered_students', record.id),
+        payload: {
           id: record.id.trim().slice(0, 160),
           username: record.username.trim().slice(0, 50),
           nama: record.nama.trim().slice(0, 100),
@@ -425,9 +509,38 @@ export async function upsertRegisteredStudentsBatch(records: RegisteredStudent[]
           agamaLabel: record.agamaLabel.trim().slice(0, 40),
           active: Boolean(record.active),
           createdByEmail: record.createdByEmail.trim().slice(0, 150),
-          createdAt: existingCreatedAt ?? serverTimestamp(),
+          createdAt: regCreatedAt,
           updatedAt: serverTimestamp(),
+        },
+      });
+
+      for (const credId of credentialIdsByRecordId[record.id] ?? []) {
+        if (!/^cred_[a-f0-9]{64}$/.test(credId)) continue;
+        ops.push({
+          ref: doc(db, 'student_credentials', credId),
+          payload: {
+            id: credId,
+            regId: record.id.trim().slice(0, 160),
+            username: record.username.trim().slice(0, 50),
+            nama: record.nama.trim().slice(0, 100),
+            kelas: record.kelas.trim().slice(0, 30),
+            nisn: record.nisn.trim().slice(0, 30),
+            agamaMode: record.agamaMode,
+            agamaLabel: record.agamaLabel.trim().slice(0, 40),
+            active: Boolean(record.active),
+            createdAt: credCreatedMap.get(credId) ?? serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
         });
+      }
+    });
+
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+      const chunk = ops.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const op of chunk) {
+        batch.set(op.ref, op.payload);
       }
       await batch.commit();
     }
@@ -440,6 +553,13 @@ export async function deleteRegisteredStudent(id: string): Promise<void> {
   const path = `registered_students/${id}`;
   try {
     await deleteDoc(doc(db, 'registered_students', id));
+    try {
+      const q = query(collection(db, 'student_credentials'), where('regId', '==', id));
+      const snap = await getDocs(q);
+      await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+    } catch {
+      // Secondary admins cannot list student_credentials; ignore cleanup safely
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

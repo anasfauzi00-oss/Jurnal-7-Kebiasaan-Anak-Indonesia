@@ -11,6 +11,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidCredId(id) {
+      return id is string && id.size() == 69 && id.matches('^cred_[a-f0-9]{64}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -83,6 +87,28 @@ service cloud.firestore {
         && data.agamaLabel is string && data.agamaLabel.size() >= 1 && data.agamaLabel.size() <= 40
         && data.active is bool
         && data.createdByEmail is string && data.createdByEmail.size() <= 150
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudentCredential(data) {
+      return data.keys().hasAll([
+          'id', 'regId', 'username', 'nama', 'kelas', 'nisn',
+          'agamaMode', 'agamaLabel', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'regId', 'username', 'nama', 'kelas', 'nisn',
+          'agamaMode', 'agamaLabel', 'active', 'createdAt', 'updatedAt'
+        ])
+        && isValidCredId(data.id)
+        && isValidId(data.regId)
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 50
+        && data.nama is string && data.nama.size() >= 2 && data.nama.size() <= 100
+        && data.kelas is string && data.kelas.size() >= 1 && data.kelas.size() <= 30
+        && data.nisn is string && data.nisn.size() <= 30
+        && (data.agamaMode == 'islam' || data.agamaMode == 'non_islam')
+        && data.agamaLabel is string && data.agamaLabel.size() >= 1 && data.agamaLabel.size() <= 40
+        && data.active is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -212,6 +238,25 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(regId);
+    }
+
+    match /student_credentials/{credId} {
+      allow get: if isValidCredId(credId) && (isAdmin() || (resource != null && resource.data.active == true));
+      allow list: if isBootstrappedAdmin();
+      allow create: if isAdmin()
+        && isValidCredId(credId)
+        && isValidStudentCredential(incoming())
+        && incoming().id == credId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidCredId(credId)
+        && isValidStudentCredential(incoming())
+        && incoming().id == existing().id
+        && incoming().regId == existing().regId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidCredId(credId);
     }
 
     match /students/{studentId} {

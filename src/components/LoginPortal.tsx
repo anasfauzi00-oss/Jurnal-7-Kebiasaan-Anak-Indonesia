@@ -17,7 +17,7 @@ interface LoginPortalProps {
   authLoading: boolean;
   authError: string | null;
   onLoginStudentGoogle: () => void;
-  onLoginStudentCredentials: (identifier: string, pin: string) => string | null;
+  onLoginStudentCredentials: (identifier: string, pin: string) => Promise<string | null>;
   onLoginAdminGoogle: () => void;
   demoStudents: StudentProfile[];
   onEnterDemoStudent: (uid: string) => void;
@@ -43,12 +43,19 @@ export function LoginPortal({
   const [identifier, setIdentifier] = useState('');
   const [pin, setPin] = useState('');
   const [showPin, setShowPin] = useState(false);
+  const [checkingCreds, setCheckingCreds] = useState(false);
   const [credError, setCredError] = useState<string | null>(null);
 
-  const handleCredentialSubmit = (e: React.FormEvent) => {
+  const handleCredentialSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const err = onLoginStudentCredentials(identifier, pin);
-    setCredError(err);
+    setCheckingCreds(true);
+    setCredError(null);
+    try {
+      const err = await onLoginStudentCredentials(identifier, pin);
+      setCredError(err);
+    } finally {
+      setCheckingCreds(false);
+    }
   };
 
   return (
@@ -203,10 +210,11 @@ export function LoginPortal({
 
               <button
                 type="submit"
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[48px] text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-xl transition-colors"
+                disabled={checkingCreds}
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[48px] text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-xl transition-colors disabled:opacity-60"
               >
                 <KeyRound className="w-4 h-4" aria-hidden="true" />
-                <span>Masuk Jurnal Siswa</span>
+                <span>{checkingCreds ? 'Memeriksa Akun...' : 'Masuk Jurnal Siswa'}</span>
               </button>
               <p className="text-xs text-slate-500">
                 Contoh akun demo terdaftar Admin: NISN <span className="font-mono text-slate-700">0102837401</span> · PIN <span className="font-mono text-slate-700">123456</span>
@@ -312,10 +320,11 @@ export function LoginPortal({
 
                     <button
                       type="submit"
-                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-xs sm:text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-xl transition-colors"
+                      disabled={checkingCreds}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-xs sm:text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-xl transition-colors disabled:opacity-60"
                     >
                       <KeyRound className="w-4 h-4" aria-hidden="true" />
-                      <span>Masuk Dengan Akun Terdaftar</span>
+                      <span>{checkingCreds ? 'Memeriksa Akun...' : 'Masuk Dengan Akun Terdaftar'}</span>
                     </button>
                     <p className="text-[11px] text-slate-500">
                       Contoh akun demo terdaftar: NISN <span className="font-mono text-slate-700">0102837401</span> · PIN <span className="font-mono text-slate-700">123456</span>

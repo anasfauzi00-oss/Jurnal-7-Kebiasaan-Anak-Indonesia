@@ -47,6 +47,37 @@
         "updatedAt"
       ]
     },
+    "StudentCredential": {
+      "title": "StudentCredential",
+      "description": "Kunci verifikasi login siswa lintas perangkat berbasis hash SHA-256(username:pin) tanpa menyimpan pinHash atau email.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "regId": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "nama": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "kelas": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "nisn": { "type": "string", "maxLength": 30 },
+        "agamaMode": { "type": "string", "enum": ["islam", "non_islam"] },
+        "agamaLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "regId",
+        "username",
+        "nama",
+        "kelas",
+        "nisn",
+        "agamaMode",
+        "agamaLabel",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "StudentProfile": {
       "title": "StudentProfile",
       "description": "Profil siswa pemilik jurnal harian 7 Kebiasaan Anak Indonesia Hebat.",
@@ -144,6 +175,10 @@
     "/registered_students/{regId}": {
       "schema": { "$ref": "#/entities/RegisteredStudent" },
       "description": "Daftar akun siswa yang didaftarkan oleh admin untuk login siswa."
+    },
+    "/student_credentials/{credId}": {
+      "schema": { "$ref": "#/entities/StudentCredential" },
+      "description": "Lookup login Username/NISN + PIN siswa lintas perangkat dengan document ID hash SHA-256."
     },
     "/students/{studentId}": {
       "schema": { "$ref": "#/entities/StudentProfile" },

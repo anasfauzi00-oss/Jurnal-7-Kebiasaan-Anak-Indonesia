@@ -22,6 +22,7 @@ import {
   fetchAdminUsers,
   fetchAllAdminData,
   fetchRegisteredStudentByEmail,
+  fetchStudentCredentialByLogin,
   fetchStudentProfile,
   removeAdminUser,
   saveJournalEntryToFirestore,
@@ -380,6 +381,16 @@ function MainApp() {
       setAdminEntries(entries);
       setAdminRegisteredStudents(registeredStudents);
       setAdminRecords(adminsList);
+      // Mirror cloud-registered accounts into localStorage so Student Link preview & local login stay synced
+      if (registeredStudents.length > 0) {
+        setDemoRegisteredStudents((prev) => {
+          const byId = new Map(prev.map((r) => [r.id, r]));
+          for (const rec of registeredStudents) {
+            byId.set(rec.id, rec);
+          }
+          return Array.from(byId.values());
+        });
+      }
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -431,13 +442,30 @@ function MainApp() {
     }
   };
 
-  const handleLoginStudentCredentials = (identifier: string, pin: string): string | null => {
-    const pool = isCloudMode ? adminRegisteredStudents : demoRegisteredStudents;
-    const result = authenticateRegisteredStudent(identifier, pin, pool);
-    if (!result.ok) {
-      return result.error;
+  const handleLoginStudentCredentials = async (
+    identifier: string,
+    pin: string
+  ): Promise<string | null> => {
+    const mergedPoolMap = new Map<string, RegisteredStudent>();
+    for (const r of demoRegisteredStudents) mergedPoolMap.set(r.id, r);
+    for (const r of adminRegisteredStudents) mergedPoolMap.set(r.id, r);
+    const localPool = Array.from(mergedPoolMap.values());
+
+    let matchedStudent: RegisteredStudent | null = null;
+    const localResult = authenticateRegisteredStudent(identifier, pin, localPool);
+    if (localResult.ok) {
+      matchedStudent = localResult.student;
+    } else if (identifier.trim() && pin.trim()) {
+      // Cross-device fallback: look up salted SHA-256(identifier:pin) in Firestore /student_credentials
+      matchedStudent = await fetchStudentCredentialByLogin(identifier, pin);
+      if (!matchedStudent) {
+        return localResult.error;
+      }
+    } else {
+      return localResult.error;
     }
-    const profile = toStudentProfileFromRegistered(result.student, demoStudents);
+
+    const profile = toStudentProfileFromRegistered(matchedStudent, demoStudents);
     setDemoStudents((prev) => {
       const exists = prev.some((s) => s.uid === profile.uid);
       if (exists) {
@@ -581,69 +609,72 @@ function MainApp() {
     }
   };
 
-  const handleSaveRegisteredStudent = async (record: RegisteredStudent) => {
+  const handleSaveRegisteredStudent = async (
+    record: RegisteredStudent,
+    credentialIds: string[] = []
+  ) => {
     if (isCloudMode && isAdminUser) {
-      await upsertRegisteredStudent(record);
+      await upsertRegisteredStudent(record, credentialIds);
       await refreshAdminCloudData();
-    } else {
-      setDemoRegisteredStudents((prev) => {
-        const idx = prev.findIndex((r) => r.id === record.id);
-        if (idx >= 0) {
-          const copy = [...prev];
-          copy[idx] = record;
-          return copy;
-        }
-        return [record, ...prev];
-      });
-      const studentProfile = toStudentProfileFromRegistered(record, demoStudents);
-      setDemoStudents((prev) => {
-        const idx = prev.findIndex((s) => s.uid === studentProfile.uid);
-        if (idx >= 0) {
-          const copy = [...prev];
-          copy[idx] = studentProfile;
-          return copy;
-        }
-        return [...prev, studentProfile];
-      });
     }
+    setDemoRegisteredStudents((prev) => {
+      const idx = prev.findIndex((r) => r.id === record.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = record;
+        return copy;
+      }
+      return [record, ...prev];
+    });
+    const studentProfile = toStudentProfileFromRegistered(record, demoStudents);
+    setDemoStudents((prev) => {
+      const idx = prev.findIndex((s) => s.uid === studentProfile.uid);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = studentProfile;
+        return copy;
+      }
+      return [...prev, studentProfile];
+    });
   };
 
-  const handleImportRegisteredStudentsBatch = async (records: RegisteredStudent[]) => {
+  const handleImportRegisteredStudentsBatch = async (
+    records: RegisteredStudent[],
+    credentialIdsByRecordId: Record<string, string[]> = {}
+  ) => {
     if (records.length === 0) return;
     if (isCloudMode && isAdminUser) {
-      await upsertRegisteredStudentsBatch(records);
+      await upsertRegisteredStudentsBatch(records, credentialIdsByRecordId);
       await refreshAdminCloudData();
-    } else {
-      setDemoRegisteredStudents((prev) => {
-        const byId = new Map(prev.map((r) => [r.id, r]));
-        for (const rec of records) {
-          byId.set(rec.id, rec);
-        }
-        return Array.from(byId.values());
-      });
-      setDemoStudents((prev) => {
-        const next = [...prev];
-        for (const rec of records) {
-          const profile = toStudentProfileFromRegistered(rec, next);
-          const idx = next.findIndex((s) => s.uid === profile.uid);
-          if (idx >= 0) {
-            next[idx] = profile;
-          } else {
-            next.push(profile);
-          }
-        }
-        return next;
-      });
     }
+    setDemoRegisteredStudents((prev) => {
+      const byId = new Map(prev.map((r) => [r.id, r]));
+      for (const rec of records) {
+        byId.set(rec.id, rec);
+      }
+      return Array.from(byId.values());
+    });
+    setDemoStudents((prev) => {
+      const next = [...prev];
+      for (const rec of records) {
+        const profile = toStudentProfileFromRegistered(rec, next);
+        const idx = next.findIndex((s) => s.uid === profile.uid);
+        if (idx >= 0) {
+          next[idx] = profile;
+        } else {
+          next.push(profile);
+        }
+      }
+      return next;
+    });
   };
 
   const handleDeleteRegisteredStudent = async (id: string) => {
     if (isCloudMode && isAdminUser) {
       await deleteRegisteredStudent(id);
       await refreshAdminCloudData();
-    } else {
-      setDemoRegisteredStudents((prev) => prev.filter((r) => r.id !== id));
     }
+    setDemoRegisteredStudents((prev) => prev.filter((r) => r.id !== id));
   };
 
   const handleAddAdmin = async (record: AdminRecord) => {

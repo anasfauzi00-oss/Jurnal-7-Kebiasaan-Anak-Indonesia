@@ -149,6 +149,35 @@ export function verifyStudentPin(
   return hashStudentPin(username, pin) === expectedHash;
 }
 
+export function buildStudentCredentialId(identifier: string, pin: string): string {
+  const cleanId = identifier.trim().toLowerCase();
+  const cleanPin = pin.trim();
+  return `cred_${sha256Hex(`smpn1k_cred:${cleanId}:${cleanPin}`)}`;
+}
+
+export function buildStudentCredentialVariants(
+  username: string,
+  pin: string,
+  email = ''
+): string[] {
+  const cleanPin = pin.trim();
+  if (!cleanPin) return [];
+  const identifiers = new Set<string>();
+  const cleanUser = username.trim().toLowerCase();
+  if (cleanUser) {
+    identifiers.add(cleanUser);
+    if (/^\d+$/.test(cleanUser)) {
+      const noZero = cleanUser.replace(/^0+/, '');
+      if (noZero) identifiers.add(noZero);
+    }
+  }
+  const cleanEmail = email.trim().toLowerCase();
+  if (cleanEmail) {
+    identifiers.add(cleanEmail);
+  }
+  return Array.from(identifiers).map((id) => buildStudentCredentialId(id, cleanPin));
+}
+
 export function validateRegisteredStudentInput(
   input: {
     username: string;
@@ -201,14 +230,45 @@ export function authenticateRegisteredStudent(
   if (!cleanPin) {
     return { ok: false, error: 'Masukkan Kode Akses (PIN) dari Admin.' };
   }
-  const match = registeredList.find(
-    (r) =>
-      r.active &&
-      (r.username.trim().toLowerCase() === cleanId ||
-        r.nisn.trim().toLowerCase() === cleanId ||
-        (r.email.trim().length > 0 && r.email.trim().toLowerCase() === cleanId))
-  );
+
+  const numericStripped = /^\d+$/.test(cleanId) ? cleanId.replace(/^0+/, '') : '';
+
+  const activeList = registeredList.filter((r) => r.active);
+  let match = activeList.find((r) => {
+    const u = r.username.trim().toLowerCase();
+    const n = r.nisn.trim().toLowerCase();
+    const em = r.email.trim().toLowerCase();
+    if (u === cleanId || n === cleanId || (em.length > 0 && em === cleanId)) {
+      return true;
+    }
+    if (numericStripped) {
+      const uNoZero = /^\d+$/.test(u) ? u.replace(/^0+/, '') : '';
+      const nNoZero = /^\d+$/.test(n) ? n.replace(/^0+/, '') : '';
+      if (uNoZero === numericStripped || nNoZero === numericStripped) {
+        return true;
+      }
+    }
+    return false;
+  });
+
   if (!match) {
+    // Allow login by exact student name when paired with a matching PIN
+    const nameMatches = activeList.filter(
+      (r) => r.nama.trim().toLowerCase() === cleanId
+    );
+    if (nameMatches.length > 0) {
+      const verifiedNameMatch = nameMatches.find((r) =>
+        verifyStudentPin(r.username, cleanPin, r.pinHash)
+      );
+      if (verifiedNameMatch) {
+        return { ok: true, student: verifiedNameMatch };
+      }
+      return {
+        ok: false,
+        error: 'Kode Akses (PIN) salah. Hubungi Guru/Admin jika lupa PIN akun Anda.',
+      };
+    }
+
     return {
       ok: false,
       error:

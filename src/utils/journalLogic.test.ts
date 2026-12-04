@@ -5,6 +5,8 @@ import {
   authenticateRegisteredStudent,
   buildJournalEntryId,
   buildRegisteredStudentDocId,
+  buildStudentCredentialId,
+  buildStudentCredentialVariants,
   buildStudentLinkUrl,
   computeHabitStatus,
   createEmptyJournalEntry,
@@ -250,5 +252,74 @@ test('PIN hashing, doc ID normalization, and admin-registered student auth work 
   assert.equal(merged.length, 2);
   const matchedProfile = toStudentProfileFromRegistered(regList[0], [sampleIslamStudent]);
   assert.equal(matchedProfile.uid, 'reg_email_budi_smp_belajar_id');
+});
+
+test('buildStudentCredentialId, variants, leading-zero NISN, and exact-name login work accurately', () => {
+  const idExact = buildStudentCredentialId('0102837401', '654321');
+  assert.match(idExact, /^cred_[a-f0-9]{64}$/);
+  assert.equal(idExact, buildStudentCredentialId(' 0102837401 ', ' 654321 '));
+
+  const variants = buildStudentCredentialVariants('0102837401', '654321', 'Budi@SMP.belajar.id');
+  assert.equal(variants.length, 3);
+  assert.ok(variants.includes(buildStudentCredentialId('0102837401', '654321')));
+  assert.ok(variants.includes(buildStudentCredentialId('102837401', '654321')));
+  assert.ok(variants.includes(buildStudentCredentialId('budi@smp.belajar.id', '654321')));
+
+  const regList: RegisteredStudent[] = [
+    {
+      id: 'user_0102837401',
+      username: '0102837401',
+      nama: 'Budi Santoso',
+      kelas: '7A',
+      nisn: '0102837401',
+      email: '',
+      pinHash: hashStudentPin('0102837401', '654321'),
+      agamaMode: 'islam',
+      agamaLabel: 'Islam',
+      active: true,
+      createdByEmail: 'anasfauzi00@admin.smp.belajar.id',
+    },
+    {
+      id: 'user_109988776',
+      username: '109988776',
+      nama: 'Citra Kirana',
+      kelas: '9B',
+      nisn: '109988776',
+      email: '',
+      pinHash: hashStudentPin('109988776', '556677'),
+      agamaMode: 'islam',
+      agamaLabel: 'Islam',
+      active: true,
+      createdByEmail: 'anasfauzi00@admin.smp.belajar.id',
+    },
+  ];
+
+  // Leading zero stripped on login (e.g. Excel dropped leading 0 or student omitted it)
+  const noZeroLogin = authenticateRegisteredStudent('102837401', '654321', regList);
+  assert.equal(noZeroLogin.ok, true);
+  if (noZeroLogin.ok) {
+    assert.equal(noZeroLogin.student.nama, 'Budi Santoso');
+  }
+
+  // Leading zero typed on login when Excel stripped it during import
+  const zeroPaddedLogin = authenticateRegisteredStudent('0109988776', '556677', regList);
+  assert.equal(zeroPaddedLogin.ok, true);
+  if (zeroPaddedLogin.ok) {
+    assert.equal(zeroPaddedLogin.student.nama, 'Citra Kirana');
+  }
+
+  // Exact full name + valid PIN
+  const nameLoginOk = authenticateRegisteredStudent('  citra kirana ', '556677', regList);
+  assert.equal(nameLoginOk.ok, true);
+  if (nameLoginOk.ok) {
+    assert.equal(nameLoginOk.student.kelas, '9B');
+  }
+
+  // Exact full name + wrong PIN reports PIN error, not missing account
+  const nameLoginWrongPin = authenticateRegisteredStudent('Citra Kirana', '000000', regList);
+  assert.equal(nameLoginWrongPin.ok, false);
+  if (!nameLoginWrongPin.ok) {
+    assert.match(nameLoginWrongPin.error, /Kode Akses \(PIN\) salah/);
+  }
 });
 

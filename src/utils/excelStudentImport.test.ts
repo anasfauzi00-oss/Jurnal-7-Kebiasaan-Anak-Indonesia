@@ -39,6 +39,9 @@ test('buildRegisteredStudentsTemplateBuffer builds a valid .xlsx parseable back 
   assert.equal(verifyStudentPin('0109988771', '123456', parsed.validRecords[0].pinHash), true);
   assert.equal(parsed.validRecords[1].agamaMode, 'non_islam');
   assert.equal(parsed.validRecords[1].agamaLabel, 'Katolik');
+  const firstId = parsed.validRecords[0].id;
+  assert.ok(Array.isArray(parsed.credentialIdsByRecordId[firstId]));
+  assert.equal(parsed.credentialIdsByRecordId[firstId].length, 3);
 });
 
 test('parseStudentRowsMatrix flags invalid rows and duplicates without rejecting valid rows', () => {

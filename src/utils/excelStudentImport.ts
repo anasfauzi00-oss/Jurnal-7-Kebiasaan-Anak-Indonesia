@@ -3,6 +3,7 @@ import type { AgamaMode, RegisteredStudent } from '../types/journal';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
   buildRegisteredStudentDocId,
+  buildStudentCredentialVariants,
   hashStudentPin,
   validateRegisteredStudentInput,
 } from './journalLogic';
@@ -27,6 +28,7 @@ export interface ExcelImportRowError {
 
 export interface ExcelStudentImportResult {
   validRecords: RegisteredStudent[];
+  credentialIdsByRecordId: Record<string, string[]>;
   previewRows: ExcelImportPreviewRow[];
   errors: ExcelImportRowError[];
   totalRowsScanned: number;
@@ -201,6 +203,7 @@ export function parseStudentRowsMatrix(
   if (matrix.length === 0) {
     return {
       validRecords: [],
+      credentialIdsByRecordId: {},
       previewRows: [],
       errors: [
         {
@@ -229,6 +232,7 @@ export function parseStudentRowsMatrix(
   if (!mapping) {
     return {
       validRecords: [],
+      credentialIdsByRecordId: {},
       previewRows: [],
       errors: [
         {
@@ -243,6 +247,7 @@ export function parseStudentRowsMatrix(
   }
 
   const validRecords: RegisteredStudent[] = [];
+  const credentialIdsByRecordId: Record<string, string[]> = {};
   const previewRows: ExcelImportPreviewRow[] = [];
   const errors: ExcelImportRowError[] = [];
   const seenIds = new Set<string>();
@@ -329,6 +334,7 @@ export function parseStudentRowsMatrix(
     };
 
     validRecords.push(record);
+    credentialIdsByRecordId[record.id] = buildStudentCredentialVariants(username, pin, email);
     previewRows.push({
       rowNumber,
       nama: record.nama,
@@ -349,6 +355,7 @@ export function parseStudentRowsMatrix(
 
   return {
     validRecords,
+    credentialIdsByRecordId,
     previewRows,
     errors,
     totalRowsScanned,
@@ -363,6 +370,7 @@ export async function parseStudentsExcelOrCsvFile(
   if (buffer.byteLength > MAX_EXCEL_FILE_BYTES) {
     return {
       validRecords: [],
+      credentialIdsByRecordId: {},
       previewRows: [],
       errors: [
         {
@@ -385,6 +393,7 @@ export async function parseStudentsExcelOrCsvFile(
   if (!lowerName.endsWith('.xlsx')) {
     return {
       validRecords: [],
+      credentialIdsByRecordId: {},
       previewRows: [],
       errors: [
         {
@@ -404,6 +413,7 @@ export async function parseStudentsExcelOrCsvFile(
   if (!worksheet) {
     return {
       validRecords: [],
+      credentialIdsByRecordId: {},
       previewRows: [],
       errors: [
         {
