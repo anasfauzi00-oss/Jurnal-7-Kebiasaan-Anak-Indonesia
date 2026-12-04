@@ -1,0 +1,809 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { ArrowLeft } from 'lucide-react';
+import { AdminRecapView } from './components/AdminRecapView';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { HostingGuideView } from './components/HostingGuideView';
+import { JournalForm } from './components/JournalForm';
+import { LoginPortal } from './components/LoginPortal';
+import { StudentHistoryView } from './components/StudentHistoryView';
+import { StudentIdentityBar } from './components/StudentIdentityBar';
+import { TopNav } from './components/TopNav';
+import {
+  DEMO_STUDENTS,
+  buildDemoJournalEntries,
+  buildDemoRegisteredStudents,
+} from './data/seedData';
+import {
+  addAdminUser,
+  auth,
+  checkIsUserAdmin,
+  deleteRegisteredStudent,
+  fetchAdminUsers,
+  fetchAllAdminData,
+  fetchRegisteredStudentByEmail,
+  fetchStudentProfile,
+  removeAdminUser,
+  saveJournalEntryToFirestore,
+  signInWithGoogle,
+  signOutUser,
+  subscribeStudentEntries,
+  testFirestoreConnection,
+  upsertRegisteredStudent,
+  upsertRegisteredStudentsBatch,
+  upsertStudentProfile,
+  type AdminRecord,
+} from './lib/firebase';
+import type {
+  JournalEntry,
+  NavTab,
+  RegisteredStudent,
+  StudentProfile,
+} from './types/journal';
+import {
+  ADMIN_BOOTSTRAP_EMAIL,
+  authenticateRegisteredStudent,
+  buildJournalEntryId,
+  createEmptyJournalEntry,
+  getTodayLocalDate,
+  getVisibleTabsForRole,
+  isStudentOnlyLinkLocation,
+  toStudentProfileFromRegistered,
+  validateJournalBeforeSave,
+  type UserRole,
+} from './utils/journalLogic';
+
+const LS_STUDENTS_KEY = 'jurnal7k_demo_students_v1';
+const LS_ENTRIES_KEY = 'jurnal7k_demo_entries_v1';
+const LS_REGISTERED_KEY = 'jurnal7k_registered_students_v1';
+const LS_ACTIVE_UID_KEY = 'jurnal7k_demo_active_uid_v1';
+
+type SessionMode = 'login' | 'demo_student' | 'demo_admin' | 'cloud' | 'hosting_preview';
+
+function loadLocalStudents(): StudentProfile[] {
+  try {
+    const raw = localStorage.getItem(LS_STUDENTS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return DEMO_STUDENTS;
+}
+
+function loadLocalEntries(): JournalEntry[] {
+  try {
+    const raw = localStorage.getItem(LS_ENTRIES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return buildDemoJournalEntries();
+}
+
+function loadLocalRegisteredStudents(): RegisteredStudent[] {
+  try {
+    const raw = localStorage.getItem(LS_REGISTERED_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return buildDemoRegisteredStudents();
+}
+
+function getInitialSessionMode(): SessionMode {
+  if (typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') {
+      return 'demo_student';
+    }
+  }
+  return 'login';
+}
+
+function getInitialStudentLinkMode(): boolean {
+  if (typeof window !== 'undefined') {
+    return isStudentOnlyLinkLocation(window.location.pathname, window.location.search);
+  }
+  return false;
+}
+
+function MainApp() {
+  const [isStudentLinkMode, setIsStudentLinkMode] = useState<boolean>(getInitialStudentLinkMode);
+  const [sessionMode, setSessionMode] = useState<SessionMode>(getInitialSessionMode);
+  const [activeTab, setActiveTab] = useState<NavTab>('jurnal');
+  const [selectedDate, setSelectedDate] = useState<string>(getTodayLocalDate);
+  const intendedRoleRef = useRef<UserRole>('student');
+
+  // Firebase Auth state
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [isAdminUser, setIsAdminUser] = useState(false);
+  const [needsOnboarding, setNeedsOnboarding] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  // Demo / Local fallback state (shared between Admin and Student Link in local/preview mode)
+  const [demoStudents, setDemoStudents] = useState<StudentProfile[]>(loadLocalStudents);
+  const [demoEntries, setDemoEntries] = useState<JournalEntry[]>(loadLocalEntries);
+  const [demoRegisteredStudents, setDemoRegisteredStudents] = useState<RegisteredStudent[]>(
+    loadLocalRegisteredStudents
+  );
+  const [activeDemoUid, setActiveDemoUid] = useState<string>(() => {
+    try {
+      return localStorage.getItem(LS_ACTIVE_UID_KEY) || DEMO_STUDENTS[0].uid;
+    } catch {
+      return DEMO_STUDENTS[0].uid;
+    }
+  });
+
+  // Cloud state (when signed in)
+  const [cloudProfile, setCloudProfile] = useState<StudentProfile | null>(null);
+  const [cloudEntries, setCloudEntries] = useState<JournalEntry[]>([]);
+  const [adminStudents, setAdminStudents] = useState<StudentProfile[]>([]);
+  const [adminEntries, setAdminEntries] = useState<JournalEntry[]>([]);
+  const [adminRegisteredStudents, setAdminRegisteredStudents] = useState<RegisteredStudent[]>([]);
+  const [adminRecords, setAdminRecords] = useState<AdminRecord[]>([]);
+  const [adminLoading, setAdminLoading] = useState(false);
+
+  // Form working state
+  const [draftEntry, setDraftEntry] = useState<JournalEntry | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const isCloudMode = Boolean(firebaseUser);
+
+  // Listen to browser back/forward URL changes for ?mode=siswa
+  useEffect(() => {
+    const onPopState = () => {
+      setIsStudentLinkMode(
+        isStudentOnlyLinkLocation(window.location.pathname, window.location.search)
+      );
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const activeRole: UserRole = useMemo(() => {
+    if (isStudentLinkMode) {
+      return 'student';
+    }
+    if (isCloudMode) {
+      return isAdminUser ? 'admin' : 'student';
+    }
+    return sessionMode === 'demo_admin' ? 'admin' : 'student';
+  }, [isStudentLinkMode, isCloudMode, isAdminUser, sessionMode]);
+
+  const visibleTabs = useMemo(
+    () => getVisibleTabsForRole(activeRole, isStudentLinkMode),
+    [activeRole, isStudentLinkMode]
+  );
+
+  // Keep activeTab restricted to visibleTabs (prevents student-link mode from ever landing on admin/hosting)
+  useEffect(() => {
+    if (!visibleTabs.includes(activeTab)) {
+      setActiveTab(visibleTabs[0] ?? 'jurnal');
+    }
+  }, [visibleTabs, activeTab]);
+
+  const activeStudent: StudentProfile = useMemo(() => {
+    if (isCloudMode && cloudProfile) return cloudProfile;
+    if (isCloudMode && firebaseUser) {
+      return {
+        uid: firebaseUser.uid,
+        nama: firebaseUser.displayName || 'Siswa Hebat',
+        kelas: '7A',
+        nisn: '',
+        agamaMode: 'islam',
+        agamaLabel: 'Islam',
+        email: firebaseUser.email || '',
+      };
+    }
+    return demoStudents.find((s) => s.uid === activeDemoUid) ?? demoStudents[0];
+  }, [isCloudMode, cloudProfile, firebaseUser, demoStudents, activeDemoUid]);
+
+  const activeStudentEntries = useMemo(() => {
+    if (isCloudMode) return cloudEntries;
+    return demoEntries.filter((e) => e.studentUid === activeStudent.uid);
+  }, [isCloudMode, cloudEntries, demoEntries, activeStudent.uid]);
+
+  // Persist local/shared demo data to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_STUDENTS_KEY, JSON.stringify(demoStudents));
+    } catch {
+      // ignore
+    }
+  }, [demoStudents]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_ENTRIES_KEY, JSON.stringify(demoEntries));
+    } catch {
+      // ignore
+    }
+  }, [demoEntries]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_REGISTERED_KEY, JSON.stringify(demoRegisteredStudents));
+    } catch {
+      // ignore
+    }
+  }, [demoRegisteredStudents]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_ACTIVE_UID_KEY, activeDemoUid);
+    } catch {
+      // ignore
+    }
+  }, [activeDemoUid]);
+
+  // Initialize Firestore connection test & auth listener
+  useEffect(() => {
+    testFirestoreConnection();
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        try {
+          const [adminFlag, existingProfile, registeredReg] = await Promise.all([
+            checkIsUserAdmin(user),
+            fetchStudentProfile(user.uid),
+            user.email ? fetchRegisteredStudentByEmail(user.email) : Promise.resolve(null),
+          ]);
+
+          // Enforce Admin-registered student access when logging in as non-admin student
+          if (!adminFlag && !registeredReg && !existingProfile) {
+            setAuthError(
+              `Akun Google (${user.email || 'tanpa email'}) belum didaftarkan oleh Admin SMP NEGERI 1 KEMANGKON. Hubungi Guru/Admin untuk mendaftarkan akun Anda, atau masuk menggunakan Username/NISN dan PIN.`
+            );
+            setFirebaseUser(null);
+            setIsAdminUser(false);
+            setCloudProfile(null);
+            setSessionMode('login');
+            await signOutUser();
+            setAuthReady(true);
+            return;
+          }
+
+          if (!adminFlag && registeredReg && !registeredReg.active) {
+            setAuthError(
+              'Akun siswa Anda sedang dinonaktifkan oleh Admin SMP NEGERI 1 KEMANGKON.'
+            );
+            setFirebaseUser(null);
+            setIsAdminUser(false);
+            setCloudProfile(null);
+            setSessionMode('login');
+            await signOutUser();
+            setAuthReady(true);
+            return;
+          }
+
+          setFirebaseUser(user);
+          setSessionMode('cloud');
+          setIsAdminUser(adminFlag);
+
+          if (registeredReg) {
+            const syncedProfile: StudentProfile = {
+              uid: user.uid,
+              nama: registeredReg.nama,
+              kelas: registeredReg.kelas,
+              nisn: registeredReg.nisn || registeredReg.username,
+              agamaMode: registeredReg.agamaMode,
+              agamaLabel: registeredReg.agamaLabel,
+              email: user.email || registeredReg.email,
+            };
+            // Ensure /students/{uid} exists and reflects Admin-registered identity
+            await upsertStudentProfile(syncedProfile);
+            setCloudProfile(syncedProfile);
+            setNeedsOnboarding(false);
+          } else if (existingProfile) {
+            setCloudProfile(existingProfile);
+            setNeedsOnboarding(false);
+          } else {
+            const initial: StudentProfile = {
+              uid: user.uid,
+              nama: user.displayName || 'Siswa Baru',
+              kelas: '7A',
+              nisn: '',
+              agamaMode: 'islam',
+              agamaLabel: 'Islam',
+              email: user.email || '',
+            };
+            setCloudProfile(initial);
+            setNeedsOnboarding(!adminFlag);
+          }
+
+          const inStudentOnly = isStudentOnlyLinkLocation(
+            window.location.pathname,
+            window.location.search
+          );
+          if (inStudentOnly) {
+            setActiveTab('jurnal');
+          } else if (intendedRoleRef.current === 'admin' && adminFlag) {
+            setActiveTab('admin');
+          } else {
+            setActiveTab(adminFlag ? 'admin' : 'jurnal');
+          }
+        } catch (err) {
+          console.error('Failed loading user profile:', err);
+        }
+      } else {
+        setFirebaseUser(null);
+        setIsAdminUser(false);
+        setNeedsOnboarding(false);
+        setCloudProfile(null);
+        setCloudEntries([]);
+        setAdminStudents([]);
+        setAdminEntries([]);
+        setAdminRegisteredStudents([]);
+        setAdminRecords([]);
+      }
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  // Subscribe to student's own Firestore entries when signed in
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+    const unsub = subscribeStudentEntries(
+      firebaseUser.uid,
+      (entries) => setCloudEntries(entries),
+      (err) => {
+        console.error(err);
+      }
+    );
+    return () => unsub();
+  }, [authReady, firebaseUser]);
+
+  // Load admin data when switching to admin tab as admin
+  const refreshAdminCloudData = useCallback(async () => {
+    if (!isCloudMode || !isAdminUser) return;
+    setAdminLoading(true);
+    try {
+      const [{ students, entries, registeredStudents }, adminsList] = await Promise.all([
+        fetchAllAdminData(),
+        firebaseUser?.email === ADMIN_BOOTSTRAP_EMAIL
+          ? fetchAdminUsers()
+          : Promise.resolve([]),
+      ]);
+      setAdminStudents(students);
+      setAdminEntries(entries);
+      setAdminRegisteredStudents(registeredStudents);
+      setAdminRecords(adminsList);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal memuat data rekap admin.',
+      });
+    } finally {
+      setAdminLoading(false);
+    }
+  }, [isCloudMode, isAdminUser, firebaseUser?.email]);
+
+  useEffect(() => {
+    if (activeTab === 'admin' && isCloudMode && isAdminUser && !isStudentLinkMode) {
+      refreshAdminCloudData();
+    }
+  }, [activeTab, isCloudMode, isAdminUser, isStudentLinkMode, refreshAdminCloudData]);
+
+  // Clear feedback only when student or selected date changes
+  useEffect(() => {
+    setFeedback(null);
+  }, [activeStudent.uid, selectedDate]);
+
+  // Sync draftEntry whenever activeStudent, selectedDate, or stored entries change
+  useEffect(() => {
+    const targetId = buildJournalEntryId(activeStudent.uid, selectedDate);
+    const existing = activeStudentEntries.find(
+      (e) => e.id === targetId || e.tanggal === selectedDate
+    );
+    if (existing) {
+      setDraftEntry(existing);
+    } else {
+      setDraftEntry(createEmptyJournalEntry(activeStudent, selectedDate));
+    }
+  }, [activeStudent, selectedDate, activeStudentEntries]);
+
+  const handleGoogleLogin = async (role: UserRole) => {
+    intendedRoleRef.current = role;
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : 'Login Google dibatalkan atau pop-up diblokir browser.'
+      );
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLoginStudentCredentials = (identifier: string, pin: string): string | null => {
+    const pool = isCloudMode ? adminRegisteredStudents : demoRegisteredStudents;
+    const result = authenticateRegisteredStudent(identifier, pin, pool);
+    if (!result.ok) {
+      return result.error;
+    }
+    const profile = toStudentProfileFromRegistered(result.student, demoStudents);
+    setDemoStudents((prev) => {
+      const exists = prev.some((s) => s.uid === profile.uid);
+      if (exists) {
+        return prev.map((s) => (s.uid === profile.uid ? profile : s));
+      }
+      return [...prev, profile];
+    });
+    setActiveDemoUid(profile.uid);
+    setSessionMode('demo_student');
+    setActiveTab('jurnal');
+    setFeedback(null);
+    setAuthError(null);
+    return null;
+  };
+
+  const handleExitSession = async () => {
+    if (firebaseUser) {
+      setAuthLoading(true);
+      try {
+        await signOutUser();
+      } finally {
+        setAuthLoading(false);
+      }
+    }
+    setSessionMode('login');
+    setFeedback(null);
+    setAuthError(null);
+  };
+
+  const handleEnterDemoStudent = (uid: string) => {
+    if (uid) setActiveDemoUid(uid);
+    setSessionMode('demo_student');
+    setActiveTab('jurnal');
+    setFeedback(null);
+  };
+
+  const handleEnterDemoAdmin = () => {
+    setSessionMode('demo_admin');
+    setActiveTab('admin');
+    setFeedback(null);
+  };
+
+  const handlePreviewStudentLink = async () => {
+    if (firebaseUser) {
+      try {
+        await signOutUser();
+      } catch {
+        // ignore
+      }
+    }
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('mode', 'siswa');
+      window.history.pushState({}, '', url.toString());
+    }
+    setIsStudentLinkMode(true);
+    setSessionMode('login');
+    setActiveTab('jurnal');
+    setFeedback(null);
+    setAuthError(null);
+  };
+
+  const handleSaveProfile = async (updatedProfile: StudentProfile) => {
+    if (isCloudMode && firebaseUser) {
+      await upsertStudentProfile(updatedProfile);
+      setCloudProfile(updatedProfile);
+      setNeedsOnboarding(false);
+      setFeedback({ type: 'success', text: 'Identitas siswa berhasil disimpan ke cloud.' });
+    } else {
+      setDemoStudents((prev) =>
+        prev.map((s) => (s.uid === updatedProfile.uid ? updatedProfile : s))
+      );
+      setFeedback({ type: 'success', text: 'Identitas siswa berhasil diperbarui.' });
+    }
+    if (draftEntry) {
+      setDraftEntry({
+        ...draftEntry,
+        studentNama: updatedProfile.nama,
+        studentKelas: updatedProfile.kelas,
+        ibadahMode: updatedProfile.agamaMode,
+        ibadahNonIslam:
+          updatedProfile.agamaMode === 'non_islam'
+            ? { ...draftEntry.ibadahNonIslam, agama: updatedProfile.agamaLabel }
+            : draftEntry.ibadahNonIslam,
+      });
+    }
+  };
+
+  const handleSaveJournal = async () => {
+    if (!draftEntry) return;
+    const entryToSave: JournalEntry = {
+      ...draftEntry,
+      id: buildJournalEntryId(activeStudent.uid, selectedDate),
+      studentUid: activeStudent.uid,
+      studentNama: activeStudent.nama,
+      studentKelas: activeStudent.kelas,
+      tanggal: selectedDate,
+    };
+
+    const validationError = validateJournalBeforeSave(entryToSave);
+    if (validationError) {
+      setFeedback({ type: 'error', text: validationError });
+      return;
+    }
+
+    setSaving(true);
+    setFeedback(null);
+    try {
+      if (isCloudMode && firebaseUser) {
+        await saveJournalEntryToFirestore(entryToSave, activeStudent);
+        setNeedsOnboarding(false);
+        setFeedback({
+          type: 'success',
+          text: 'Jurnal berhasil disimpan ke database sekolah!',
+        });
+      } else {
+        setDemoEntries((prev) => {
+          const idx = prev.findIndex((e) => e.id === entryToSave.id);
+          if (idx >= 0) {
+            const copy = [...prev];
+            copy[idx] = entryToSave;
+            return copy;
+          }
+          return [entryToSave, ...prev];
+        });
+        setFeedback({
+          type: 'success',
+          text: 'Jurnal berhasil disimpan dan masuk ke laporan Admin!',
+        });
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? 'Gagal menyimpan jurnal ke server. Pastikan koneksi dan login Google aktif.'
+            : 'Gagal menyimpan jurnal.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveRegisteredStudent = async (record: RegisteredStudent) => {
+    if (isCloudMode && isAdminUser) {
+      await upsertRegisteredStudent(record);
+      await refreshAdminCloudData();
+    } else {
+      setDemoRegisteredStudents((prev) => {
+        const idx = prev.findIndex((r) => r.id === record.id);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = record;
+          return copy;
+        }
+        return [record, ...prev];
+      });
+      const studentProfile = toStudentProfileFromRegistered(record, demoStudents);
+      setDemoStudents((prev) => {
+        const idx = prev.findIndex((s) => s.uid === studentProfile.uid);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = studentProfile;
+          return copy;
+        }
+        return [...prev, studentProfile];
+      });
+    }
+  };
+
+  const handleImportRegisteredStudentsBatch = async (records: RegisteredStudent[]) => {
+    if (records.length === 0) return;
+    if (isCloudMode && isAdminUser) {
+      await upsertRegisteredStudentsBatch(records);
+      await refreshAdminCloudData();
+    } else {
+      setDemoRegisteredStudents((prev) => {
+        const byId = new Map(prev.map((r) => [r.id, r]));
+        for (const rec of records) {
+          byId.set(rec.id, rec);
+        }
+        return Array.from(byId.values());
+      });
+      setDemoStudents((prev) => {
+        const next = [...prev];
+        for (const rec of records) {
+          const profile = toStudentProfileFromRegistered(rec, next);
+          const idx = next.findIndex((s) => s.uid === profile.uid);
+          if (idx >= 0) {
+            next[idx] = profile;
+          } else {
+            next.push(profile);
+          }
+        }
+        return next;
+      });
+    }
+  };
+
+  const handleDeleteRegisteredStudent = async (id: string) => {
+    if (isCloudMode && isAdminUser) {
+      await deleteRegisteredStudent(id);
+      await refreshAdminCloudData();
+    } else {
+      setDemoRegisteredStudents((prev) => prev.filter((r) => r.id !== id));
+    }
+  };
+
+  const handleAddAdmin = async (record: AdminRecord) => {
+    await addAdminUser(record);
+    await refreshAdminCloudData();
+  };
+
+  const handleRemoveAdmin = async (uid: string) => {
+    await removeAdminUser(uid);
+    await refreshAdminCloudData();
+  };
+
+  const handleOpenDateFromHistory = (tanggal: string) => {
+    setSelectedDate(tanggal);
+    setActiveTab('jurnal');
+  };
+
+  const currentEntry = draftEntry ?? createEmptyJournalEntry(activeStudent, selectedDate);
+
+  if (sessionMode === 'hosting_preview' && !isCloudMode && !isStudentLinkMode) {
+    return (
+      <div className="min-h-screen bg-[#FAF9F6] text-slate-900 pb-12">
+        <header className="bg-white border-b border-slate-200">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
+            <span className="text-sm sm:text-lg font-bold font-display text-slate-900 whitespace-nowrap truncate max-w-[225px] sm:max-w-none">
+              Jurnal 7 Kebiasaan · SMPN 1 Kemangkon
+            </span>
+            <button
+              type="button"
+              onClick={() => setSessionMode('login')}
+              className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Kembali ke Login</span>
+            </button>
+          </div>
+        </header>
+        <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-6">
+          <HostingGuideView />
+        </main>
+      </div>
+    );
+  }
+
+  if (sessionMode === 'login' && !isCloudMode) {
+    return (
+      <LoginPortal
+        isStudentLinkMode={isStudentLinkMode}
+        authLoading={authLoading}
+        authError={authError}
+        onLoginStudentGoogle={() => handleGoogleLogin('student')}
+        onLoginStudentCredentials={handleLoginStudentCredentials}
+        onLoginAdminGoogle={() => handleGoogleLogin('admin')}
+        demoStudents={demoStudents}
+        onEnterDemoStudent={handleEnterDemoStudent}
+        onEnterDemoAdmin={handleEnterDemoAdmin}
+        onOpenHostingGuide={() => setSessionMode('hosting_preview')}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#FAF9F6] text-slate-900 pb-24 md:pb-12">
+      <TopNav
+        activeTab={activeTab}
+        visibleTabs={visibleTabs}
+        onSelectTab={setActiveTab}
+        userEmail={firebaseUser?.email ?? null}
+        authLoading={authLoading}
+        onExitSession={handleExitSession}
+      />
+
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
+        {authError && (
+          <div
+            role="alert"
+            className="bg-red-50 border border-red-200 text-red-900 text-xs sm:text-sm rounded-xl px-4 py-3 flex items-center justify-between gap-3"
+          >
+            <span>{authError}</span>
+            <button
+              type="button"
+              onClick={() => setAuthError(null)}
+              className="text-xs font-semibold underline shrink-0"
+            >
+              Tutup
+            </button>
+          </div>
+        )}
+
+        {activeTab === 'jurnal' && (
+          <>
+            <StudentIdentityBar
+              student={activeStudent}
+              isDemoMode={!isCloudMode}
+              isStudentLinkMode={isStudentLinkMode}
+              needsOnboarding={needsOnboarding}
+              demoStudents={demoStudents}
+              onSwitchDemoStudent={(uid) => setActiveDemoUid(uid)}
+              onSaveProfile={handleSaveProfile}
+            />
+            <JournalForm
+              entry={currentEntry}
+              selectedDate={selectedDate}
+              onChangeDate={setSelectedDate}
+              onChangeEntry={setDraftEntry}
+              onSave={handleSaveJournal}
+              saving={saving}
+              feedback={feedback}
+            />
+          </>
+        )}
+
+        {activeTab === 'riwayat' && (
+          <StudentHistoryView
+            student={activeStudent}
+            entries={activeStudentEntries}
+            onOpenDate={handleOpenDateFromHistory}
+          />
+        )}
+
+        {activeTab === 'admin' && !isStudentLinkMode && (
+          <AdminRecapView
+            students={isCloudMode ? adminStudents : demoStudents}
+            entries={isCloudMode ? adminEntries : demoEntries}
+            registeredStudents={isCloudMode ? adminRegisteredStudents : demoRegisteredStudents}
+            isCloudMode={isCloudMode}
+            isAdminUser={activeRole === 'admin'}
+            userEmail={firebaseUser?.email ?? null}
+            userUid={firebaseUser?.uid ?? null}
+            loading={adminLoading}
+            onRefreshCloud={refreshAdminCloudData}
+            demoStudents={demoStudents}
+            demoEntries={demoEntries}
+            adminRecords={adminRecords}
+            onAddAdmin={handleAddAdmin}
+            onRemoveAdmin={handleRemoveAdmin}
+            onSaveRegisteredStudent={handleSaveRegisteredStudent}
+            onImportRegisteredStudentsBatch={handleImportRegisteredStudentsBatch}
+            onDeleteRegisteredStudent={handleDeleteRegisteredStudent}
+            onPreviewStudentLink={handlePreviewStudentLink}
+          />
+        )}
+
+        {activeTab === 'hosting' && !isStudentLinkMode && <HostingGuideView />}
+      </main>
+
+      <footer className="no-print max-w-6xl mx-auto px-4 sm:px-6 pt-10 pb-4 text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-2 border-t border-slate-200 mt-10">
+        <span>Jurnal 7 Kebiasaan Anak Indonesia Hebat SMP NEGERI 1 KEMANGKON</span>
+        <span>
+          {activeRole === 'admin' ? 'Mode Admin Sekolah' : `Akun Siswa · ${activeStudent.nama}`}
+        </span>
+      </footer>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <MainApp />
+    </ErrorBoundary>
+  );
+}

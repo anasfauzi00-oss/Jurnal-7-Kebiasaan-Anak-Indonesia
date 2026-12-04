@@ -1,0 +1,6 @@
+{
+  "name": "Jurnal 7 Kebiasaan Anak Indonesia Hebat",
+  "description": "Aplikasi jurnal harian 7 Kebiasaan Anak Indonesia Hebat untuk siswa via HP dengan rekap admin per anak dan panduan hosting web gratis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

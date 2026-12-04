@@ -1,0 +1,157 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Pengguna dengan hak akses admin/wali kelas untuk melihat rekap jurnal seluruh siswa.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "name", "createdAt"]
+    },
+    "RegisteredStudent": {
+      "title": "RegisteredStudent",
+      "description": "Akun siswa yang didaftarkan oleh Admin SMP NEGERI 1 KEMANGKON untuk login siswa.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "nama": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "kelas": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "nisn": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 150 },
+        "pinHash": { "type": "string", "maxLength": 128 },
+        "agamaMode": { "type": "string", "enum": ["islam", "non_islam"] },
+        "agamaLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "active": { "type": "boolean" },
+        "createdByEmail": { "type": "string", "maxLength": 150 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "username",
+        "nama",
+        "kelas",
+        "nisn",
+        "email",
+        "pinHash",
+        "agamaMode",
+        "agamaLabel",
+        "active",
+        "createdByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "Profil siswa pemilik jurnal harian 7 Kebiasaan Anak Indonesia Hebat.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nama": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "kelas": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "nisn": { "type": "string", "maxLength": 30 },
+        "agamaMode": { "type": "string", "enum": ["islam", "non_islam"] },
+        "agamaLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 150 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "nama", "kelas", "agamaMode", "agamaLabel", "createdAt", "updatedAt"]
+    },
+    "JournalEntry": {
+      "title": "JournalEntry",
+      "description": "Catatan harian 7 Kebiasaan Anak Indonesia Hebat per siswa per tanggal.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentNama": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "studentKelas": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "tanggal": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "bangunPagiJam": { "type": "string", "maxLength": 10 },
+        "bangunPagiDone": { "type": "boolean" },
+        "ibadahMode": { "type": "string", "enum": ["islam", "non_islam"] },
+        "ibadahIslam": { "type": "object" },
+        "ibadahNonIslam": { "type": "object" },
+        "olahragaTanggal": { "type": "string", "maxLength": 10 },
+        "olahragaKegiatan": { "type": "string", "maxLength": 200 },
+        "olahragaDone": { "type": "boolean" },
+        "membacaTanggal": { "type": "string", "maxLength": 10 },
+        "membacaKegiatan": { "type": "string", "maxLength": 250 },
+        "membacaDone": { "type": "boolean" },
+        "makanTanggal": { "type": "string", "maxLength": 10 },
+        "makanPagi": { "type": "boolean" },
+        "makanPagiMenu": { "type": "string", "maxLength": 120 },
+        "makanSiang": { "type": "boolean" },
+        "makanSiangMenu": { "type": "string", "maxLength": 120 },
+        "makanMalam": { "type": "boolean" },
+        "makanMalamMenu": { "type": "string", "maxLength": 120 },
+        "bermasyarakatTanggal": { "type": "string", "maxLength": 10 },
+        "bermasyarakatKegiatan": { "type": "string", "maxLength": 250 },
+        "bermasyarakatDone": { "type": "boolean" },
+        "tidurCepatJam": { "type": "string", "maxLength": 10 },
+        "tidurCepatDone": { "type": "boolean" },
+        "completedCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "studentUid",
+        "studentNama",
+        "studentKelas",
+        "tanggal",
+        "bangunPagiJam",
+        "bangunPagiDone",
+        "ibadahMode",
+        "ibadahIslam",
+        "ibadahNonIslam",
+        "olahragaTanggal",
+        "olahragaKegiatan",
+        "olahragaDone",
+        "membacaTanggal",
+        "membacaKegiatan",
+        "membacaDone",
+        "makanTanggal",
+        "makanPagi",
+        "makanPagiMenu",
+        "makanSiang",
+        "makanSiangMenu",
+        "makanMalam",
+        "makanMalamMenu",
+        "bermasyarakatTanggal",
+        "bermasyarakatKegiatan",
+        "bermasyarakatDone",
+        "tidurCepatJam",
+        "tidurCepatDone",
+        "completedCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Daftar admin/guru yang diizinkan melihat rekap laporan seluruh siswa."
+    },
+    "/registered_students/{regId}": {
+      "schema": { "$ref": "#/entities/RegisteredStudent" },
+      "description": "Daftar akun siswa yang didaftarkan oleh admin untuk login siswa."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Data profil identitas siswa yang terikat pada UID Google Sign-In siswa."
+    },
+    "/journal_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/JournalEntry" },
+      "description": "Entri jurnal harian 7 Kebiasaan Anak Indonesia Hebat per siswa per tanggal."
+    }
+  }
+}
