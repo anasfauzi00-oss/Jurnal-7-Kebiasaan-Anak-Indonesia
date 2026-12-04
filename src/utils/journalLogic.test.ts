@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   aggregateStudentRecaps,
   authenticateRegisteredStudent,
+  buildFirebaseConsoleDatabaseUrl,
   buildJournalEntryId,
   buildRegisteredStudentDocId,
   buildStudentCredentialId,
@@ -16,6 +17,7 @@ import {
   isStudentOnlyLinkLocation,
   mergeStudentsWithRegistered,
   normalizeEmailDocId,
+  resolveFirebaseDatabaseEngine,
   toStudentProfileFromRegistered,
   validateJournalBeforeSave,
   validateNewAdminInput,
@@ -322,4 +324,50 @@ test('buildStudentCredentialId, variants, leading-zero NISN, and exact-name logi
     assert.match(nameLoginWrongPin.error, /Kode Akses \(PIN\) salah/);
   }
 });
+
+test('resolveFirebaseDatabaseEngine and buildFirebaseConsoleDatabaseUrl handle Firestore and RTDB accurately', () => {
+  assert.deepEqual(resolveFirebaseDatabaseEngine(undefined, undefined), {
+    mode: 'firestore',
+    rtdbUrl: null,
+  });
+  assert.deepEqual(resolveFirebaseDatabaseEngine('http://insecure.example.com', ''), {
+    mode: 'firestore',
+    rtdbUrl: null,
+  });
+  assert.deepEqual(
+    resolveFirebaseDatabaseEngine('https://smpn1k-default-rtdb.firebaseio.com/', ''),
+    {
+      mode: 'rtdb',
+      rtdbUrl: 'https://smpn1k-default-rtdb.firebaseio.com',
+    }
+  );
+  assert.deepEqual(
+    resolveFirebaseDatabaseEngine(
+      undefined,
+      'https://smpn1k-default-rtdb.asia-southeast1.firebasedatabase.app'
+    ),
+    {
+      mode: 'rtdb',
+      rtdbUrl: 'https://smpn1k-default-rtdb.asia-southeast1.firebasedatabase.app',
+    }
+  );
+
+  assert.equal(
+    buildFirebaseConsoleDatabaseUrl({
+      projectId: 'gen-lang-client-0270647476',
+      firestoreDatabaseId: 'ai-studio-1f8aa282-e1e8-4142-9ee7-c566dde8b54e',
+      rtdbUrl: null,
+    }),
+    'https://console.firebase.google.com/project/gen-lang-client-0270647476/firestore/databases/ai-studio-1f8aa282-e1e8-4142-9ee7-c566dde8b54e/data'
+  );
+  assert.equal(
+    buildFirebaseConsoleDatabaseUrl({
+      projectId: 'gen-lang-client-0270647476',
+      firestoreDatabaseId: 'ai-studio-1f8aa282-e1e8-4142-9ee7-c566dde8b54e',
+      rtdbUrl: 'https://smpn1k-default-rtdb.firebaseio.com',
+    }),
+    'https://console.firebase.google.com/project/gen-lang-client-0270647476/database'
+  );
+});
+
 

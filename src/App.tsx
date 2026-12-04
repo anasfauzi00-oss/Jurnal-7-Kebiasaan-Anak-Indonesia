@@ -28,7 +28,9 @@ import {
   saveJournalEntryToFirestore,
   signInWithGoogle,
   signOutUser,
+  subscribeAllAdminData,
   subscribeStudentEntries,
+  subscribeStudentProfile,
   testFirestoreConnection,
   upsertRegisteredStudent,
   upsertRegisteredStudentsBatch,
@@ -353,35 +355,49 @@ function MainApp() {
     return () => unsub();
   }, []);
 
-  // Subscribe to student's own Firestore entries when signed in
+  // Subscribe to student's own entries & profile in real time when signed in
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
-    const unsub = subscribeStudentEntries(
+    const unsubEntries = subscribeStudentEntries(
       firebaseUser.uid,
       (entries) => setCloudEntries(entries),
       (err) => {
         console.error(err);
       }
     );
-    return () => unsub();
+    const unsubProfile = subscribeStudentProfile(
+      firebaseUser.uid,
+      (profile) => {
+        if (profile) {
+          setCloudProfile(profile);
+          setNeedsOnboarding(false);
+        }
+      },
+      (err) => {
+        console.error(err);
+      }
+    );
+    return () => {
+      unsubEntries();
+      unsubProfile();
+    };
   }, [authReady, firebaseUser]);
 
-  // Load admin data when switching to admin tab as admin
+  // Manual refresh / mirror helper for admin data
   const refreshAdminCloudData = useCallback(async () => {
     if (!isCloudMode || !isAdminUser) return;
+    const isBootstrapped = firebaseUser?.email === ADMIN_BOOTSTRAP_EMAIL;
+    if (!isBootstrapped) return;
     setAdminLoading(true);
     try {
       const [{ students, entries, registeredStudents }, adminsList] = await Promise.all([
         fetchAllAdminData(),
-        firebaseUser?.email === ADMIN_BOOTSTRAP_EMAIL
-          ? fetchAdminUsers()
-          : Promise.resolve([]),
+        fetchAdminUsers(),
       ]);
       setAdminStudents(students);
       setAdminEntries(entries);
       setAdminRegisteredStudents(registeredStudents);
       setAdminRecords(adminsList);
-      // Mirror cloud-registered accounts into localStorage so Student Link preview & local login stay synced
       if (registeredStudents.length > 0) {
         setDemoRegisteredStudents((prev) => {
           const byId = new Map(prev.map((r) => [r.id, r]));
@@ -401,11 +417,57 @@ function MainApp() {
     }
   }, [isCloudMode, isAdminUser, firebaseUser?.email]);
 
+  // Real-time subscription for Admin dashboard (live sync with students & Firebase Console)
   useEffect(() => {
-    if (activeTab === 'admin' && isCloudMode && isAdminUser && !isStudentLinkMode) {
-      refreshAdminCloudData();
+    if (
+      !authReady ||
+      activeTab !== 'admin' ||
+      !isCloudMode ||
+      !isAdminUser ||
+      isStudentLinkMode
+    ) {
+      return;
     }
-  }, [activeTab, isCloudMode, isAdminUser, isStudentLinkMode, refreshAdminCloudData]);
+    const isBootstrapped = firebaseUser?.email === ADMIN_BOOTSTRAP_EMAIL;
+    setAdminLoading(true);
+    const unsub = subscribeAllAdminData(
+      isBootstrapped,
+      {
+        onStudents: (students) => {
+          setAdminStudents(students);
+          setAdminLoading(false);
+        },
+        onEntries: (entries) => {
+          setAdminEntries(entries);
+          setAdminLoading(false);
+        },
+        onRegisteredStudents: (registeredStudents) => {
+          setAdminRegisteredStudents(registeredStudents);
+          setAdminLoading(false);
+          if (registeredStudents.length > 0) {
+            setDemoRegisteredStudents((prev) => {
+              const byId = new Map(prev.map((r) => [r.id, r]));
+              for (const rec of registeredStudents) {
+                byId.set(rec.id, rec);
+              }
+              return Array.from(byId.values());
+            });
+          }
+        },
+        onAdmins: (adminsList) => {
+          setAdminRecords(adminsList);
+        },
+      },
+      (err) => {
+        setAdminLoading(false);
+        setFeedback({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Gagal menyinkronkan data rekap admin.',
+        });
+      }
+    );
+    return () => unsub();
+  }, [authReady, activeTab, isCloudMode, isAdminUser, isStudentLinkMode, firebaseUser?.email]);
 
   // Clear feedback only when student or selected date changes
   useEffect(() => {
@@ -593,7 +655,7 @@ function MainApp() {
         });
         setFeedback({
           type: 'success',
-          text: 'Jurnal berhasil disimpan dan masuk ke laporan Admin!',
+          text: 'Jurnal berhasil disimpan di perangkat ini! Untuk masuk langsung ke Firebase Console & HP Admin, login juga lewat Google / belajar.id terdaftar.',
         });
       }
     } catch (err) {

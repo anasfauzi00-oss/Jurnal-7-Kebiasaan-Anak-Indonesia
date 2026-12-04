@@ -1,0 +1,48 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "admins": {
+      ".read": "auth != null && auth.token.email_verified == true && auth.token.email == 'anasfauzi00@admin.smp.belajar.id'",
+      "$uid": {
+        ".read": "auth != null && auth.token.email_verified == true && ($uid == auth.uid || auth.token.email == 'anasfauzi00@admin.smp.belajar.id' || root.child('admins').child(auth.uid).exists())",
+        ".write": "auth != null && auth.token.email_verified == true && (auth.token.email == 'anasfauzi00@admin.smp.belajar.id' || (newData.exists() && root.child('admins').child(auth.uid).exists()))",
+        ".validate": "!newData.exists() || (newData.hasChildren(['uid', 'email', 'name', 'createdAt']) && newData.child('uid').val() == $uid && newData.child('email').isString() && newData.child('email').val().length <= 150 && newData.child('name').isString() && newData.child('name').val().length <= 100)"
+      }
+    },
+    "registered_students": {
+      ".read": "auth != null && auth.token.email_verified == true && auth.token.email == 'anasfauzi00@admin.smp.belajar.id'",
+      "$regId": {
+        ".read": "auth != null && auth.token.email_verified == true && (auth.token.email == 'anasfauzi00@admin.smp.belajar.id' || root.child('admins').child(auth.uid).exists() || (data.child('email').isString() && data.child('email').val() == auth.token.email))",
+        ".write": "auth != null && auth.token.email_verified == true && (auth.token.email == 'anasfauzi00@admin.smp.belajar.id' || root.child('admins').child(auth.uid).exists())",
+        ".validate": "!newData.exists() || (newData.hasChildren(['id', 'username', 'nama', 'kelas', 'agamaMode', 'agamaLabel', 'active']) && newData.child('id').val() == $regId && newData.child('nama').isString() && newData.child('nama').val().length >= 2 && newData.child('nama').val().length <= 100 && newData.child('kelas').isString() && newData.child('kelas').val().length >= 1 && newData.child('kelas').val().length <= 30 && (newData.child('agamaMode').val() == 'islam' || newData.child('agamaMode').val() == 'non_islam') && newData.child('active').isBoolean())"
+      }
+    },
+    "student_credentials": {
+      ".indexOn": ["regId"],
+      ".read": "auth != null && auth.token.email_verified == true && auth.token.email == 'anasfauzi00@admin.smp.belajar.id'",
+      "$credId": {
+        ".read": "(data.exists() && data.child('active').val() == true) || (auth != null && auth.token.email_verified == true && (auth.token.email == 'anasfauzi00@admin.smp.belajar.id' || root.child('admins').child(auth.uid).exists()))",
+        ".write": "auth != null && auth.token.email_verified == true && (auth.token.email == 'anasfauzi00@admin.smp.belajar.id' || root.child('admins').child(auth.uid).exists())",
+        ".validate": "!newData.exists() || ($credId.matches(/^cred_[a-f0-9]{64}$/) && newData.hasChildren(['id', 'regId', 'username', 'nama', 'kelas', 'agamaMode', 'agamaLabel', 'active']) && newData.child('id').val() == $credId && newData.child('active').isBoolean())"
+      }
+    },
+    "students": {
+      ".read": "auth != null && auth.token.email_verified == true && auth.token.email == 'anasfauzi00@admin.smp.belajar.id'",
+      "$studentId": {
+        ".read": "auth != null && auth.token.email_verified == true && ($studentId == auth.uid || auth.token.email == 'anasfauzi00@admin.smp.belajar.id' || root.child('admins').child(auth.uid).exists())",
+        ".write": "auth != null && auth.token.email_verified == true && ($studentId == auth.uid || auth.token.email == 'anasfauzi00@admin.smp.belajar.id' || root.child('admins').child(auth.uid).exists())",
+        ".validate": "!newData.exists() || (newData.hasChildren(['uid', 'nama', 'kelas', 'agamaMode', 'agamaLabel']) && newData.child('uid').val() == $studentId && newData.child('nama').isString() && newData.child('nama').val().length >= 2 && newData.child('nama').val().length <= 100 && newData.child('kelas').isString() && newData.child('kelas').val().length >= 1 && newData.child('kelas').val().length <= 30 && (newData.child('agamaMode').val() == 'islam' || newData.child('agamaMode').val() == 'non_islam'))"
+      }
+    },
+    "journal_entries": {
+      ".indexOn": ["studentUid"],
+      ".read": "auth != null && auth.token.email_verified == true && auth.token.email == 'anasfauzi00@admin.smp.belajar.id'",
+      "$entryId": {
+        ".read": "auth != null && auth.token.email_verified == true && (data.child('studentUid').val() == auth.uid || auth.token.email == 'anasfauzi00@admin.smp.belajar.id' || root.child('admins').child(auth.uid).exists())",
+        ".write": "auth != null && auth.token.email_verified == true && ((newData.exists() && newData.child('studentUid').val() == auth.uid) || auth.token.email == 'anasfauzi00@admin.smp.belajar.id' || root.child('admins').child(auth.uid).exists())",
+        ".validate": "!newData.exists() || (newData.hasChildren(['id', 'studentUid', 'studentNama', 'studentKelas', 'tanggal', 'completedCount']) && newData.child('id').val() == $entryId && newData.child('tanggal').isString() && newData.child('tanggal').val().matches(/^\\d{4}-\\d{2}-\\d{2}$/) && newData.child('completedCount').isNumber() && newData.child('completedCount').val() >= 0 && newData.child('completedCount').val() <= 7)"
+      }
+    }
+  }
+}

@@ -17,7 +17,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { AdminRecord } from '../lib/firebase';
+import { ACTIVE_DATABASE_INFO, type AdminRecord } from '../lib/firebase';
 import type {
   AgamaMode,
   JournalEntry,
@@ -215,7 +215,11 @@ export function AdminRecapView({
           </h1>
           <p className="text-sm text-slate-600 mt-1">
             {isCloudMode && isAdminUser
-              ? `Terhubung sebagai Admin (${userEmail}) · Data langsung dari Firestore`
+              ? `Terhubung sebagai Admin (${userEmail}) · Sinkronisasi real-time (${
+                  ACTIVE_DATABASE_INFO.mode === 'rtdb'
+                    ? 'Firebase Realtime Database'
+                    : 'Firebase Firestore'
+                })`
               : isCloudMode
               ? `Masuk sebagai siswa (${userEmail}) · Hak akses rekap sekolah khusus akun Guru/Admin`
               : 'Mode Pratinjau Sekolah (Contoh rekap 6 siswa & entri lokal Anda saat ini)'}
@@ -224,15 +228,26 @@ export function AdminRecapView({
 
         <div className="no-print flex flex-wrap items-center gap-2">
           {isCloudMode && isAdminUser && (
-            <button
-              type="button"
-              onClick={onRefreshCloud}
-              disabled={loading}
-              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[42px] text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition-colors"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-              <span>Muat Ulang</span>
-            </button>
+            <>
+              <a
+                href={ACTIVE_DATABASE_INFO.consoleUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[42px] text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-xl transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Buka Firebase Console</span>
+              </a>
+              <button
+                type="button"
+                onClick={onRefreshCloud}
+                disabled={loading}
+                className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[42px] text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <span>Muat Ulang</span>
+              </button>
+            </>
           )}
           {!showRestrictedNotice && (
             <>

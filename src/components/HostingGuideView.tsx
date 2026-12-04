@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Check, Copy, ExternalLink, Server, Smartphone } from 'lucide-react';
+import { Check, Copy, Database, ExternalLink, Server, Smartphone } from 'lucide-react';
+import { ACTIVE_DATABASE_INFO } from '../lib/firebase';
 import { buildStudentLinkUrl } from '../utils/journalLogic';
 
 export function HostingGuideView() {
@@ -188,6 +189,71 @@ export function HostingGuideView() {
               <li>Ketuk ikon <strong>Bagikan (Share)</strong> di bagian bawah layar.</li>
               <li>Gulir ke bawah dan pilih <strong>&ldquo;Tambah ke Layar Utama&rdquo;</strong>.</li>
               <li>Ketuk <strong>Tambah</strong> agar siswa bisa membuka jurnal satu ketukan setiap hari.</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      {/* Firebase Console & Realtime Database Guide */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Database className="w-5 h-5 text-teal-800" aria-hidden="true" />
+            <h2 className="text-base font-semibold text-slate-900">
+              05. Membuka &amp; Memakai Database di Firebase Console (Sinkronisasi Real-Time)
+            </h2>
+          </div>
+          <a
+            href={ACTIVE_DATABASE_INFO.consoleUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[40px] text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-xl transition-colors whitespace-nowrap"
+          >
+            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Buka Firebase Console Sekarang</span>
+          </a>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm text-slate-700">
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            <h3 className="font-semibold text-slate-900">
+              A. Melihat Data Real-Time Bawaan di Firebase Console
+            </h3>
+            <ol className="list-decimal pl-5 space-y-1.5 text-xs sm:text-sm leading-relaxed">
+              <li>
+                Proyek aktif memakai sinkronisasi real-time pada ID database{' '}
+                <code className="font-mono text-xs bg-white px-1.5 py-0.5 rounded border border-slate-200">
+                  {ACTIVE_DATABASE_INFO.firestoreDatabaseId}
+                </code>
+                .
+              </li>
+              <li>
+                Di Firebase Console, pilih menu <strong>Firestore Database</strong> lalu ganti dropdown database dari{' '}
+                <code className="font-mono text-xs">(default)</code> ke{' '}
+                <code className="font-mono text-xs">{ACTIVE_DATABASE_INFO.firestoreDatabaseId}</code> agar tabel{' '}
+                <strong>students</strong>, <strong>journal_entries</strong>, dan <strong>registered_students</strong> terlihat.
+              </li>
+              <li>
+                Siswa yang login lewat <strong>Google / belajar.id</strong> langsung tersinkron otomatis ke Firebase Console dan Rekap Admin secara real-time.
+              </li>
+            </ol>
+          </div>
+
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            <h3 className="font-semibold text-slate-900">
+              B. Memakai Firebase Realtime Database (RTDB) Sendiri
+            </h3>
+            <ol className="list-decimal pl-5 space-y-1.5 text-xs sm:text-sm leading-relaxed">
+              <li>
+                Buka Firebase Console &gt; <strong>Realtime Database</strong> &gt; klik <strong>Create Database</strong>, lalu salin URL databasenya (contoh:{' '}
+                <code className="font-mono text-xs">https://proyek-default-rtdb.firebaseio.com</code>).
+              </li>
+              <li>
+                Salin isi file <code className="font-mono text-xs">database.rules.json</code> di proyek ini ke tab <strong>Rules</strong> di Realtime Database agar akses Admin &amp; siswa tetap aman.
+              </li>
+              <li>
+                Tambahkan variabel <code className="font-mono text-xs">VITE_FIREBASE_DATABASE_URL</code> di pengaturan Environment Vercel/Netlify atau file <code className="font-mono text-xs">.env</code>, maka aplikasi otomatis beralih ke Firebase Realtime Database.
+              </li>
             </ol>
           </div>
         </div>

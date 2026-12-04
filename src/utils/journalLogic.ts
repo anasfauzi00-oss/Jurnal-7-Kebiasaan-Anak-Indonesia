@@ -798,3 +798,39 @@ export function formatIndonesianDate(isoDate: string): string {
   ];
   return `${d} ${months[m - 1] ?? ''} ${y}`;
 }
+
+export type FirebaseDatabaseEngineMode = 'rtdb' | 'firestore';
+
+export function resolveFirebaseDatabaseEngine(
+  envDatabaseUrl?: string,
+  configDatabaseUrl?: string
+): { mode: FirebaseDatabaseEngineMode; rtdbUrl: string | null } {
+  const candidates = [envDatabaseUrl, configDatabaseUrl];
+  for (const raw of candidates) {
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    if (
+      trimmed &&
+      /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)?\.(firebaseio\.com|firebasedatabase\.app)\/?$/i.test(
+        trimmed
+      )
+    ) {
+      return { mode: 'rtdb', rtdbUrl: trimmed.replace(/\/+$/, '') };
+    }
+  }
+  return { mode: 'firestore', rtdbUrl: null };
+}
+
+export function buildFirebaseConsoleDatabaseUrl(params: {
+  projectId: string;
+  firestoreDatabaseId?: string;
+  rtdbUrl?: string | null;
+}): string {
+  const project = params.projectId.trim();
+  if (!project) return 'https://console.firebase.google.com/';
+  if (params.rtdbUrl) {
+    return `https://console.firebase.google.com/project/${encodeURIComponent(project)}/database`;
+  }
+  const dbId = params.firestoreDatabaseId?.trim() || '(default)';
+  return `https://console.firebase.google.com/project/${encodeURIComponent(project)}/firestore/databases/${encodeURIComponent(dbId)}/data`;
+}
+
