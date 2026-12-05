@@ -387,6 +387,16 @@ export function buildPinJournalEntryId(credId: string, tanggal: string): string 
   return `${cleanCred}_${cleanDate}`;
 }
 
+export function isPinJournalEntryId(entryId: string): boolean {
+  return /^cred_[a-f0-9]{64}_\d{4}-\d{2}-\d{2}$/.test(entryId.trim());
+}
+
+export function resolveJournalEntryCollection(
+  entryId: string
+): 'pin_journal_entries' | 'journal_entries' {
+  return isPinJournalEntryId(entryId) ? 'pin_journal_entries' : 'journal_entries';
+}
+
 export function getRecentDateList(baseDate: string, days = 14): string[] {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(baseDate)) return [];
   const [y, m, d] = baseDate.split('-').map(Number);

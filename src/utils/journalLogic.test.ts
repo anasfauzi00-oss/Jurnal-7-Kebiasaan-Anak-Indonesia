@@ -20,10 +20,12 @@ import {
   getRecentDateList,
   getVisibleTabsForRole,
   hashStudentPin,
+  isPinJournalEntryId,
   isStudentOnlyLinkLocation,
   mergeStudentsWithRegistered,
   normalizeEmailDocId,
   resolveFirebaseDatabaseEngine,
+  resolveJournalEntryCollection,
   sortEntriesList,
   toStudentProfileFromRegistered,
   validateJournalBeforeSave,
@@ -387,6 +389,11 @@ test('buildPinJournalEntryId and getRecentDateList produce exact 80-char PIN doc
 
   assert.equal(buildPinJournalEntryId('invalid-cred', '2026-12-03'), null);
   assert.equal(buildPinJournalEntryId(credId, 'bad-date'), null);
+
+  assert.equal(isPinJournalEntryId(pinEntryId), true);
+  assert.equal(resolveJournalEntryCollection(pinEntryId), 'pin_journal_entries');
+  assert.equal(isPinJournalEntryId('user-123_2026-12-03'), false);
+  assert.equal(resolveJournalEntryCollection('user-123_2026-12-03'), 'journal_entries');
 
   const dates = getRecentDateList('2026-03-02', 4);
   assert.deepEqual(dates, ['2026-03-02', '2026-03-01', '2026-02-28', '2026-02-27']);

@@ -18,6 +18,8 @@ import {
   addAdminUser,
   auth,
   checkIsUserAdmin,
+  deleteAllRegisteredStudents,
+  deleteJournalEntryFromCloud,
   deleteRegisteredStudent,
   fetchAdminUsers,
   fetchAllAdminData,
@@ -897,6 +899,27 @@ function MainApp() {
     setDemoRegisteredStudents((prev) => prev.filter((r) => r.id !== id));
   };
 
+  const handleDeleteAllRegisteredStudents = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    if (isCloudMode && isAdminUser) {
+      await deleteAllRegisteredStudents(ids);
+      await refreshAdminCloudData();
+    }
+    const idSet = new Set(ids);
+    setDemoRegisteredStudents((prev) => prev.filter((r) => !idSet.has(r.id)));
+    setDemoStudents((prev) =>
+      prev.filter((s) => !s.uid.startsWith('reg_') || !idSet.has(s.uid.slice(4)))
+    );
+  };
+
+  const handleDeleteJournalEntry = async (entry: JournalEntry) => {
+    if (isCloudMode && isAdminUser) {
+      await deleteJournalEntryFromCloud(entry.id);
+      setAdminEntries((prev) => prev.filter((e) => e.id !== entry.id));
+    }
+    setDemoEntries((prev) => prev.filter((e) => e.id !== entry.id));
+  };
+
   const handleAddAdmin = async (record: AdminRecord) => {
     await addAdminUser(record);
     await refreshAdminCloudData();
@@ -1039,6 +1062,8 @@ function MainApp() {
             onSaveRegisteredStudent={handleSaveRegisteredStudent}
             onImportRegisteredStudentsBatch={handleImportRegisteredStudentsBatch}
             onDeleteRegisteredStudent={handleDeleteRegisteredStudent}
+            onDeleteAllRegisteredStudents={handleDeleteAllRegisteredStudents}
+            onDeleteJournalEntry={handleDeleteJournalEntry}
             onPreviewStudentLink={handlePreviewStudentLink}
           />
         )}

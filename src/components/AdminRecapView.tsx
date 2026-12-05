@@ -77,6 +77,8 @@ interface AdminRecapViewProps {
     credentialIdsByRecordId?: Record<string, string[]>
   ) => Promise<void> | void;
   onDeleteRegisteredStudent: (id: string) => Promise<void> | void;
+  onDeleteAllRegisteredStudents?: (ids: string[]) => Promise<void> | void;
+  onDeleteJournalEntry?: (entry: JournalEntry) => Promise<void> | void;
   onPreviewStudentLink?: () => void;
 }
 
@@ -99,6 +101,8 @@ export function AdminRecapView({
   onSaveRegisteredStudent,
   onImportRegisteredStudentsBatch,
   onDeleteRegisteredStudent,
+  onDeleteAllRegisteredStudents,
+  onDeleteJournalEntry,
   onPreviewStudentLink,
 }: AdminRecapViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -145,6 +149,16 @@ export function AdminRecapView({
   const [parsingExcel, setParsingExcel] = useState(false);
   const [importingExcel, setImportingExcel] = useState(false);
   const [downloadingTemplate, setDownloadingTemplate] = useState(false);
+
+  // Delete journal entry & delete-all registered students confirmation state
+  const [entryToDelete, setEntryToDelete] = useState<JournalEntry | null>(null);
+  const [deletingEntryId, setDeletingEntryId] = useState<string | null>(null);
+  const [reportActionMsg, setReportActionMsg] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [confirmDeleteAllStudents, setConfirmDeleteAllStudents] = useState(false);
+  const [deletingAllStudents, setDeletingAllStudents] = useState(false);
 
   const studentLinkUrl = useMemo(
     () =>
@@ -758,6 +772,26 @@ export function AdminRecapView({
             </p>
           </div>
 
+          {reportActionMsg && (
+            <div
+              role={reportActionMsg.type === 'error' ? 'alert' : 'status'}
+              className={`no-print flex items-center justify-between gap-3 text-xs font-medium rounded-xl px-3.5 py-2.5 border ${
+                reportActionMsg.type === 'success'
+                  ? 'text-teal-900 bg-teal-50 border-teal-200'
+                  : 'text-red-900 bg-red-50 border-red-200'
+              }`}
+            >
+              <span>{reportActionMsg.text}</span>
+              <button
+                type="button"
+                onClick={() => setReportActionMsg(null)}
+                className="text-xs font-semibold underline shrink-0"
+              >
+                Tutup
+              </button>
+            </div>
+          )}
+
           {/* Print Header Context */}
           <div className="hidden print:block border-b border-slate-300 pb-2 text-xs text-slate-700">
             <span className="font-semibold">Filter Laporan:</span>{' '}
@@ -831,7 +865,7 @@ export function AdminRecapView({
                               }
                               className="inline-flex items-center gap-1 hover:text-teal-800 transition-colors whitespace-nowrap"
                             >
-                              <span>Skor</span>
+                              <span>Skor &amp; Aksi</span>
                               <ArrowDownUp className="w-3 h-3" aria-hidden="true" />
                             </button>
                           </th>
@@ -965,14 +999,27 @@ export function AdminRecapView({
                                 <div className={`font-mono tabular-nums font-bold ${scoreColor}`}>
                                   {status.completedCount}/7 ({status.percentage}%)
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedStudentUid(student.uid)}
-                                  className="no-print mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-teal-800 hover:underline"
-                                >
-                                  <Eye className="w-3 h-3" aria-hidden="true" />
-                                  <span>Detail</span>
-                                </button>
+                                <div className="no-print mt-1.5 inline-flex items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedStudentUid(student.uid)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-teal-800 hover:bg-teal-50 rounded-md transition-colors"
+                                  >
+                                    <Eye className="w-3 h-3" aria-hidden="true" />
+                                    <span>Detail</span>
+                                  </button>
+                                  {onDeleteJournalEntry && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEntryToDelete(entry)}
+                                      aria-label={`Hapus jurnal ${student.nama} tanggal ${entry.tanggal}`}
+                                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-red-700 hover:bg-red-50 rounded-md transition-colors"
+                                    >
+                                      <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                      <span>Hapus</span>
+                                    </button>
+                                  )}
+                                </div>
                               </td>
                             </tr>
                           );
@@ -1102,6 +1149,9 @@ export function AdminRecapView({
                                           <th className="py-2 pr-3 font-semibold">Bermasyarakat</th>
                                           <th className="py-2 pr-3 font-semibold">Tidur</th>
                                           <th className="py-2 text-right font-semibold">Skor</th>
+                                          {onDeleteJournalEntry && (
+                                            <th className="py-2 pl-3 text-right font-semibold no-print">Aksi</th>
+                                          )}
                                         </tr>
                                       </thead>
                                       <tbody className="divide-y divide-slate-200/80">
@@ -1140,6 +1190,19 @@ export function AdminRecapView({
                                               <td className="py-2 text-right font-mono tabular-nums font-semibold text-teal-800 whitespace-nowrap">
                                                 {st.completedCount}/7
                                               </td>
+                                              {onDeleteJournalEntry && (
+                                                <td className="py-2 pl-3 text-right whitespace-nowrap no-print">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setEntryToDelete(entry)}
+                                                    aria-label={`Hapus jurnal ${row.student.nama} tanggal ${entry.tanggal}`}
+                                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-red-700 hover:bg-red-50 rounded-md transition-colors"
+                                                  >
+                                                    <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                                    <span>Hapus</span>
+                                                  </button>
+                                                </td>
+                                              )}
                                             </tr>
                                           );
                                         })}
@@ -1229,13 +1292,26 @@ export function AdminRecapView({
                       key={entry.id}
                       className="border border-slate-200 rounded-2xl p-4 space-y-3 bg-[#FAF9F6]"
                     >
-                      <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
                         <h3 className="text-sm font-bold text-slate-900">
                           {formatIndonesianDateWithDay(entry.tanggal)}
                         </h3>
-                        <span className="text-xs font-mono tabular-nums font-semibold text-teal-800">
-                          Skor {status.completedCount}/7 ({status.percentage}%)
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-mono tabular-nums font-semibold text-teal-800">
+                            Skor {status.completedCount}/7 ({status.percentage}%)
+                          </span>
+                          {onDeleteJournalEntry && (
+                            <button
+                              type="button"
+                              onClick={() => setEntryToDelete(entry)}
+                              aria-label={`Hapus jurnal ${selectedRow.student.nama} tanggal ${entry.tanggal}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg transition-colors"
+                            >
+                              <Trash2 className="w-3 h-3" aria-hidden="true" />
+                              <span>Hapus</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-xs pt-1">
@@ -1349,9 +1425,22 @@ export function AdminRecapView({
                 Daftarkan akun siswa agar bisa login melalui link khusus siswa. Isi Username/NISN &amp; PIN untuk login langsung, serta Email Google/belajar.id untuk sinkronisasi antar-HP.
               </p>
             </div>
-            <span className="text-xs font-mono tabular-nums text-slate-500 whitespace-nowrap">
-              {registeredStudents.length} akun terdaftar
-            </span>
+            <div className="flex items-center gap-2.5 shrink-0">
+              <span className="text-xs font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                {registeredStudents.length} akun terdaftar
+              </span>
+              {registeredStudents.length > 0 && onDeleteAllRegisteredStudents && (
+                <button
+                  type="button"
+                  disabled={deletingAllStudents}
+                  onClick={() => setConfirmDeleteAllStudents(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-xl transition-colors disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{deletingAllStudents ? 'Menghapus...' : 'Hapus Semua'}</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {regFormMsg && (
@@ -1951,6 +2040,162 @@ export function AdminRecapView({
             </div>
           )}
         </section>
+      )}
+
+      {/* Confirmation Dialog: Hapus Data Jurnal Siswa */}
+      {entryToDelete && onDeleteJournalEntry && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-confirm-delete-entry-title"
+          className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white w-full max-w-md rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4">
+            <div className="space-y-1.5">
+              <h3
+                id="modal-confirm-delete-entry-title"
+                className="text-base font-bold text-slate-900"
+              >
+                Hapus Data Jurnal Siswa?
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                Jurnal harian{' '}
+                <span className="font-semibold text-slate-900">
+                  {entryToDelete.studentNama}
+                </span>{' '}
+                (Kelas {entryToDelete.studentKelas}) pada tanggal{' '}
+                <span className="font-semibold text-slate-900">
+                  {formatIndonesianDateWithDay(entryToDelete.tanggal)}
+                </span>{' '}
+                akan dihapus permanen dari laporan admin.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deletingEntryId === entryToDelete.id}
+                onClick={() => setEntryToDelete(null)}
+                className="px-4 py-2 min-h-[40px] text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deletingEntryId === entryToDelete.id}
+                onClick={async () => {
+                  const target = entryToDelete;
+                  setDeletingEntryId(target.id);
+                  setReportActionMsg(null);
+                  try {
+                    await onDeleteJournalEntry(target);
+                    setEntryToDelete(null);
+                    setReportActionMsg({
+                      type: 'success',
+                      text: `Data jurnal ${target.studentNama} (${formatIndonesianDateWithDay(
+                        target.tanggal
+                      )}) berhasil dihapus.`,
+                    });
+                  } catch (delErr) {
+                    setEntryToDelete(null);
+                    setReportActionMsg({
+                      type: 'error',
+                      text:
+                        delErr instanceof Error
+                          ? delErr.message
+                          : 'Gagal menghapus data jurnal siswa.',
+                    });
+                  } finally {
+                    setDeletingEntryId(null);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-xl transition-colors disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {deletingEntryId === entryToDelete.id ? 'Menghapus...' : 'Ya, Hapus Jurnal'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Dialog: Hapus Semua Akun Siswa Terdaftar */}
+      {confirmDeleteAllStudents && onDeleteAllRegisteredStudents && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-confirm-delete-all-students-title"
+          className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white w-full max-w-md rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4">
+            <div className="space-y-1.5">
+              <h3
+                id="modal-confirm-delete-all-students-title"
+                className="text-base font-bold text-slate-900"
+              >
+                Hapus Semua Akun Siswa Terdaftar?
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                Seluruh{' '}
+                <span className="font-semibold text-slate-900">
+                  {registeredStudents.length} akun siswa terdaftar
+                </span>{' '}
+                beserta kredensial login Username/NISN dan PIN akan dihapus permanen. Siswa tidak
+                bisa login via PIN sebelum didaftarkan ulang oleh Admin.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deletingAllStudents}
+                onClick={() => setConfirmDeleteAllStudents(false)}
+                className="px-4 py-2 min-h-[40px] text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deletingAllStudents}
+                onClick={async () => {
+                  const ids = registeredStudents.map((r) => r.id);
+                  const count = ids.length;
+                  setDeletingAllStudents(true);
+                  setRegFormMsg(null);
+                  try {
+                    await onDeleteAllRegisteredStudents(ids);
+                    setConfirmDeleteAllStudents(false);
+                    setExcelPreview(null);
+                    setExcelFileName(null);
+                    setRegFormMsg({
+                      type: 'success',
+                      text: `Semua ${count} akun siswa terdaftar berhasil dihapus.`,
+                    });
+                  } catch (delAllErr) {
+                    setConfirmDeleteAllStudents(false);
+                    setRegFormMsg({
+                      type: 'error',
+                      text:
+                        delAllErr instanceof Error
+                          ? delAllErr.message
+                          : 'Gagal menghapus semua akun siswa.',
+                    });
+                  } finally {
+                    setDeletingAllStudents(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-xl transition-colors disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {deletingAllStudents
+                    ? 'Menghapus...'
+                    : `Ya, Hapus Semua (${registeredStudents.length} Akun)`}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

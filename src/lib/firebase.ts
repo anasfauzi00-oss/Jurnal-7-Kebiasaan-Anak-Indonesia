@@ -47,6 +47,7 @@ import {
   isValidDateFormat,
   normalizeEmailDocId,
   resolveFirebaseDatabaseEngine,
+  resolveJournalEntryCollection,
 } from '../utils/journalLogic';
 
 const app = initializeApp(firebaseConfig);
@@ -209,9 +210,9 @@ function mapDocToRegisteredStudent(
   };
 }
 
-function mapDocToJournalEntry(data: Record<string, any>): JournalEntry {
+function mapDocToJournalEntry(data: Record<string, any>, fallbackId = ''): JournalEntry {
   return {
-    id: String(data.id ?? ''),
+    id: String(data.id || fallbackId),
     studentUid: String(data.studentUid ?? ''),
     studentNama: String(data.studentNama ?? ''),
     studentKelas: String(data.studentKelas ?? ''),
@@ -1025,6 +1026,89 @@ export async function deleteRegisteredStudent(id: string): Promise<void> {
   }
 }
 
+export async function deleteAllRegisteredStudents(ids: string[]): Promise<void> {
+  const uniqueIds = Array.from(new Set(ids.map((id) => id.trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) return;
+  const idSet = new Set(uniqueIds);
+  const path = 'registered_students';
+
+  try {
+    if (rtdb) {
+      const pathsToRemove: string[] = uniqueIds.map((id) => `registered_students/${id}`);
+      try {
+        const credSnap = await rtdbGet(rtdbRef(rtdb, 'student_credentials'));
+        if (credSnap.exists()) {
+          const val = credSnap.val() as Record<string, { regId?: unknown }>;
+          for (const [credId, data] of Object.entries(val)) {
+            if (data?.regId && idSet.has(String(data.regId))) {
+              pathsToRemove.push(`student_credentials/${credId}`);
+            }
+          }
+        }
+      } catch {
+        // Ignore credential list cleanup if rules restrict reading student_credentials list
+      }
+
+      const CHUNK_SIZE = 300;
+      for (let i = 0; i < pathsToRemove.length; i += CHUNK_SIZE) {
+        const chunk = pathsToRemove.slice(i, i + CHUNK_SIZE);
+        const updates: Record<string, null> = {};
+        for (const p of chunk) {
+          updates[p] = null;
+        }
+        await rtdbUpdate(rtdbRef(rtdb), updates);
+      }
+      return;
+    }
+
+    const refsToDelete: Array<ReturnType<typeof doc>> = uniqueIds.map((id) =>
+      doc(db, 'registered_students', id)
+    );
+
+    try {
+      const credSnap = await getDocs(collection(db, 'student_credentials'));
+      for (const d of credSnap.docs) {
+        const regId = String(d.data().regId ?? '');
+        if (idSet.has(regId)) {
+          refsToDelete.push(d.ref);
+        }
+      }
+    } catch {
+      // Secondary admins cannot list student_credentials; ignore cleanup safely
+    }
+
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < refsToDelete.length; i += CHUNK_SIZE) {
+      const chunk = refsToDelete.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const ref of chunk) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteJournalEntryFromCloud(entryId: string): Promise<void> {
+  const cleanId = entryId.trim();
+  if (!cleanId) {
+    throw new Error('ID jurnal tidak valid untuk dihapus.');
+  }
+  const collectionName = resolveJournalEntryCollection(cleanId);
+  const path = `${collectionName}/${cleanId}`;
+  try {
+    if (rtdb) {
+      await rtdbRemove(rtdbRef(rtdb, path));
+      return;
+    }
+    await deleteDoc(doc(db, collectionName, cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export interface AdminRecord {
   uid: string;
   email: string;
@@ -1106,7 +1190,7 @@ export function subscribeAllAdminData(
             return;
           }
           const val = snap.val() as Record<string, Record<string, any>>;
-          googleEntries = Object.values(val).map((data) => mapDocToJournalEntry(data));
+          googleEntries = Object.entries(val).map(([id, data]) => mapDocToJournalEntry(data, id));
           emitMergedEntries();
         },
         (err) => {
@@ -1129,7 +1213,7 @@ export function subscribeAllAdminData(
             return;
           }
           const val = snap.val() as Record<string, Record<string, any>>;
-          pinEntries = Object.values(val).map((data) => mapDocToJournalEntry(data));
+          pinEntries = Object.entries(val).map(([id, data]) => mapDocToJournalEntry(data, id));
           emitMergedEntries();
         },
         (err) => {
@@ -1220,7 +1304,7 @@ export function subscribeAllAdminData(
     onSnapshot(
       collection(db, 'journal_entries'),
       (snap) => {
-        googleEntries = snap.docs.map((d) => mapDocToJournalEntry(d.data()));
+        googleEntries = snap.docs.map((d) => mapDocToJournalEntry(d.data(), d.id));
         emitMergedEntries();
       },
       (err) => {
@@ -1237,7 +1321,7 @@ export function subscribeAllAdminData(
     onSnapshot(
       collection(db, 'pin_journal_entries'),
       (snap) => {
-        pinEntries = snap.docs.map((d) => mapDocToJournalEntry(d.data()));
+        pinEntries = snap.docs.map((d) => mapDocToJournalEntry(d.data(), d.id));
         emitMergedEntries();
       },
       (err) => {
@@ -1328,7 +1412,7 @@ export async function fetchAllAdminData(): Promise<{
       const eSnap = await rtdbGet(rtdbRef(rtdb, entriesPath));
       if (eSnap.exists()) {
         const val = eSnap.val() as Record<string, Record<string, any>>;
-        googleEntries = Object.values(val).map((data) => mapDocToJournalEntry(data));
+        googleEntries = Object.entries(val).map(([id, data]) => mapDocToJournalEntry(data, id));
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, entriesPath);
@@ -1338,7 +1422,7 @@ export async function fetchAllAdminData(): Promise<{
       const pSnap = await rtdbGet(rtdbRef(rtdb, pinEntriesPath));
       if (pSnap.exists()) {
         const val = pSnap.val() as Record<string, Record<string, any>>;
-        pinEntries = Object.values(val).map((data) => mapDocToJournalEntry(data));
+        pinEntries = Object.entries(val).map(([id, data]) => mapDocToJournalEntry(data, id));
       }
     } catch {
       pinEntries = [];
@@ -1366,14 +1450,14 @@ export async function fetchAllAdminData(): Promise<{
 
   try {
     const eSnap = await getDocs(collection(db, entriesPath));
-    googleEntries = eSnap.docs.map((d) => mapDocToJournalEntry(d.data()));
+    googleEntries = eSnap.docs.map((d) => mapDocToJournalEntry(d.data(), d.id));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, entriesPath);
   }
 
   try {
     const pSnap = await getDocs(collection(db, pinEntriesPath));
-    pinEntries = pSnap.docs.map((d) => mapDocToJournalEntry(d.data()));
+    pinEntries = pSnap.docs.map((d) => mapDocToJournalEntry(d.data(), d.id));
   } catch {
     pinEntries = [];
   }
