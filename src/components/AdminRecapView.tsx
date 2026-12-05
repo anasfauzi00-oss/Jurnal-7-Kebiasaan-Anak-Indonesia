@@ -1,6 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowDownUp,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Download,
   ExternalLink,
@@ -21,7 +24,9 @@ import { ACTIVE_DATABASE_INFO, type AdminRecord } from '../lib/firebase';
 import rtdbRulesRaw from '../../database.rules.json?raw';
 import type {
   AgamaMode,
+  DailySortOption,
   JournalEntry,
+  ModalEntrySortOption,
   RegisteredStudent,
   StudentProfile,
   StudentRecapRow,
@@ -35,14 +40,17 @@ import {
   ADMIN_BOOTSTRAP_EMAIL,
   SCHOOL_NAME,
   aggregateStudentRecaps,
+  buildDetailedDailyRecaps,
   buildRegisteredStudentDocId,
   buildStudentCredentialVariants,
   buildStudentLinkUrl,
   computeHabitStatus,
   exportRecapToCsv,
   formatIndonesianDate,
+  formatIndonesianDateWithDay,
   hashStudentPin,
   mergeStudentsWithRegistered,
+  sortEntriesList,
   validateNewAdminInput,
   validateRegisteredStudentInput,
 } from '../utils/journalLogic';
@@ -94,9 +102,20 @@ export function AdminRecapView({
   onPreviewStudentLink,
 }: AdminRecapViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [studentUidFilter, setStudentUidFilter] = useState('SEMUA');
   const [kelasFilter, setKelasFilter] = useState('SEMUA');
-  const [tanggalFilter, setTanggalFilter] = useState('');
+  const [tanggalDari, setTanggalDari] = useState('');
+  const [tanggalSampai, setTanggalSampai] = useState('');
+  const [reportViewMode, setReportViewMode] = useState<'rinci_harian' | 'ringkasan_anak'>(
+    'rinci_harian'
+  );
+  const [dailySortBy, setDailySortBy] = useState<DailySortOption>('tanggal_desc');
+  const [summarySortBy, setSummarySortBy] = useState<
+    'kelas_nama' | 'nama_asc' | 'hari_desc' | 'skor_desc' | 'skor_asc'
+  >('kelas_nama');
+  const [expandedStudentUids, setExpandedStudentUids] = useState<Record<string, boolean>>({});
   const [selectedStudentUid, setSelectedStudentUid] = useState<string | null>(null);
+  const [modalSortBy, setModalSortBy] = useState<ModalEntrySortOption>('tanggal_desc');
   const [previewSampleInNonAdmin, setPreviewSampleInNonAdmin] = useState(false);
   const [copiedUid, setCopiedUid] = useState(false);
 
@@ -147,6 +166,15 @@ export function AdminRecapView({
     [activeStudents, activeRegisteredStudents]
   );
 
+  const studentFilterOptions = useMemo(
+    () =>
+      [...mergedStudents].sort((a, b) => {
+        if (a.kelas !== b.kelas) return a.kelas.localeCompare(b.kelas);
+        return a.nama.localeCompare(b.nama);
+      }),
+    [mergedStudents]
+  );
+
   const availableClasses = useMemo(() => {
     const set = new Set<string>();
     for (const s of mergedStudents) {
@@ -158,19 +186,67 @@ export function AdminRecapView({
     return ['SEMUA', ...Array.from(set).sort()];
   }, [mergedStudents, activeEntries]);
 
-  const recapRows = useMemo(
+  const recapRows = useMemo(() => {
+    const rows = aggregateStudentRecaps(mergedStudents, activeEntries, {
+      kelasFilter,
+      searchQuery,
+      studentUidFilter,
+      tanggalDari,
+      tanggalSampai,
+    });
+    return [...rows].sort((a, b) => {
+      if (summarySortBy === 'nama_asc') {
+        return a.student.nama.localeCompare(b.student.nama);
+      }
+      if (summarySortBy === 'hari_desc') {
+        const d = b.totalHari - a.totalHari;
+        return d !== 0 ? d : a.student.nama.localeCompare(b.student.nama);
+      }
+      if (summarySortBy === 'skor_desc') {
+        const s = b.rataRataKebiasaan - a.rataRataKebiasaan;
+        return s !== 0 ? s : b.totalHari - a.totalHari;
+      }
+      if (summarySortBy === 'skor_asc') {
+        const s = a.rataRataKebiasaan - b.rataRataKebiasaan;
+        return s !== 0 ? s : a.student.nama.localeCompare(b.student.nama);
+      }
+      if (a.student.kelas !== b.student.kelas) {
+        return a.student.kelas.localeCompare(b.student.kelas);
+      }
+      return a.student.nama.localeCompare(b.student.nama);
+    });
+  }, [
+    mergedStudents,
+    activeEntries,
+    kelasFilter,
+    searchQuery,
+    studentUidFilter,
+    tanggalDari,
+    tanggalSampai,
+    summarySortBy,
+  ]);
+
+  const detailedDailyRows = useMemo(
     () =>
-      aggregateStudentRecaps(mergedStudents, activeEntries, {
+      buildDetailedDailyRecaps(mergedStudents, activeEntries, {
         kelasFilter,
         searchQuery,
-        tanggalFilter,
+        studentUidFilter,
+        tanggalDari,
+        tanggalSampai,
+        sortBy: dailySortBy,
       }),
-    [mergedStudents, activeEntries, kelasFilter, searchQuery, tanggalFilter]
+    [mergedStudents, activeEntries, kelasFilter, searchQuery, studentUidFilter, tanggalDari, tanggalSampai, dailySortBy]
+  );
+
+  const studentsWithoutEntries = useMemo(
+    () => recapRows.filter((r) => r.totalHari === 0),
+    [recapRows]
   );
 
   const kpis = useMemo(() => {
     const totalSiswa = recapRows.length;
-    const totalJurnal = recapRows.reduce((sum, r) => sum + r.totalHari, 0);
+    const totalJurnal = detailedDailyRows.length;
     const avgSkor =
       totalSiswa > 0
         ? (
@@ -181,29 +257,54 @@ export function AdminRecapView({
       (r) => r.latestEntry && computeHabitStatus(r.latestEntry).completedCount === 7
     ).length;
     return { totalSiswa, totalJurnal, avgSkor, penuh7 };
-  }, [recapRows]);
+  }, [recapRows, detailedDailyRows]);
 
-  const selectedRow: StudentRecapRow | null = useMemo(
-    () => recapRows.find((r) => r.student.uid === selectedStudentUid) ?? null,
-    [recapRows, selectedStudentUid]
-  );
+  const selectedRow: StudentRecapRow | null = useMemo(() => {
+    if (!selectedStudentUid) return null;
+    const inRecaps = recapRows.find((r) => r.student.uid === selectedStudentUid);
+    if (inRecaps) return inRecaps;
+    const fallback = aggregateStudentRecaps(mergedStudents, activeEntries, {
+      studentUidFilter: selectedStudentUid,
+    });
+    return fallback[0] ?? null;
+  }, [recapRows, selectedStudentUid, mergedStudents, activeEntries]);
+
+  const sortedModalEntries = useMemo(() => {
+    if (!selectedRow) return [];
+    return sortEntriesList(selectedRow.entries, modalSortBy);
+  }, [selectedRow, modalSortBy]);
 
   const handleExportCsv = () => {
-    const filteredEntryIds = new Set(
-      recapRows.flatMap((r) => r.entries.map((e) => e.id))
-    );
-    const entriesToExport = activeEntries.filter((e) => filteredEntryIds.has(e.id));
+    const entriesToExport = detailedDailyRows.map((r) => r.entry);
     const csv = exportRecapToCsv(
-      recapRows.map((r) => r.student),
-      entriesToExport
+      mergedStudents,
+      entriesToExport,
+      { preserveOrder: true }
     );
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `rekap-7-kebiasaan-smpn1-kemangkon-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `rekap-rinci-7-kebiasaan-smpn1-kemangkon-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleExportSingleStudentCsv = (row: StudentRecapRow) => {
+    const sorted = sortEntriesList(row.entries, modalSortBy);
+    const csv = exportRecapToCsv([row.student], sorted, { preserveOrder: true });
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const safeName = row.student.nama.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    a.download = `rekap-${safeName}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const toggleExpandStudent = (uid: string) => {
+    setExpandedStudentUids((prev) => ({ ...prev, [uid]: !prev[uid] }));
   };
 
   return (
@@ -480,66 +581,418 @@ export function AdminRecapView({
             </div>
           </div>
 
-          {/* Filters */}
-          <div className="no-print bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 md:grid-cols-12 gap-3">
-            <div className="md:col-span-5 relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
-              <input
-                type="text"
-                aria-label="Cari nama siswa, kelas, atau NISN"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari nama siswa, kelas, atau NISN..."
-                className="w-full min-h-[44px] pl-10 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
-              />
+          {/* Filters & Sortir Per Hari */}
+          <div className="no-print bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+              <div className="md:col-span-5 relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                <input
+                  type="text"
+                  aria-label="Cari nama siswa, kelas, NISN, atau kegiatan"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari nama siswa, kelas, NISN, atau kegiatan..."
+                  className="w-full min-h-[42px] pl-10 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
+                />
+              </div>
+
+              <div className="md:col-span-4">
+                <select
+                  aria-label="Pilih siswa"
+                  value={studentUidFilter}
+                  onChange={(e) => setStudentUidFilter(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
+                >
+                  <option value="SEMUA">Semua Siswa ({mergedStudents.length})</option>
+                  {studentFilterOptions.map((s) => (
+                    <option key={s.uid} value={s.uid}>
+                      {s.kelas} · {s.nama} {s.nisn && s.nisn !== '-' ? `(${s.nisn})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="md:col-span-3">
+                <select
+                  aria-label="Filter kelas"
+                  value={kelasFilter}
+                  onChange={(e) => setKelasFilter(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
+                >
+                  {availableClasses.map((kls) => (
+                    <option key={kls} value={kls}>
+                      {kls === 'SEMUA' ? 'Semua Kelas' : `Kelas ${kls}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
-            <div className="md:col-span-3">
-              <select
-                aria-label="Filter kelas"
-                value={kelasFilter}
-                onChange={(e) => setKelasFilter(e.target.value)}
-                className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
-              >
-                {availableClasses.map((kls) => (
-                  <option key={kls} value={kls}>
-                    {kls === 'SEMUA' ? 'Semua Kelas' : `Kelas ${kls}`}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+              <div className="lg:col-span-3">
+                <label htmlFor="filter-dari-tanggal" className="block text-xs font-medium text-slate-600 mb-1">
+                  Dari Tanggal
+                </label>
+                <input
+                  id="filter-dari-tanggal"
+                  type="date"
+                  aria-label="Dari tanggal"
+                  value={tanggalDari}
+                  onChange={(e) => setTanggalDari(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 text-sm font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
+                />
+              </div>
 
-            <div className="md:col-span-3">
-              <input
-                type="date"
-                aria-label="Filter tanggal tertentu"
-                value={tanggalFilter}
-                onChange={(e) => setTanggalFilter(e.target.value)}
-                className="w-full min-h-[44px] px-3 py-2 text-sm font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
-              />
-            </div>
+              <div className="lg:col-span-3">
+                <label htmlFor="filter-sampai-tanggal" className="block text-xs font-medium text-slate-600 mb-1">
+                  Sampai Tanggal
+                </label>
+                <input
+                  id="filter-sampai-tanggal"
+                  type="date"
+                  aria-label="Sampai tanggal"
+                  value={tanggalSampai}
+                  onChange={(e) => setTanggalSampai(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 text-sm font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
+                />
+              </div>
 
-            <div className="md:col-span-1 flex items-center">
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setKelasFilter('SEMUA');
-                  setTanggalFilter('');
-                }}
-                className="w-full min-h-[44px] px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors"
-              >
-                Reset
-              </button>
+              <div className="lg:col-span-4">
+                <label htmlFor="sort-rekap-select" className="block text-xs font-medium text-slate-600 mb-1">
+                  {reportViewMode === 'rinci_harian' ? 'Sortir / Urutkan Per Hari' : 'Urutkan Daftar Siswa'}
+                </label>
+                {reportViewMode === 'rinci_harian' ? (
+                  <select
+                    id="sort-rekap-select"
+                    aria-label="Sortir per hari"
+                    value={dailySortBy}
+                    onChange={(e) => setDailySortBy(e.target.value as DailySortOption)}
+                    className="w-full min-h-[42px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
+                  >
+                    <option value="tanggal_desc">Hari Terbaru → Terlama</option>
+                    <option value="tanggal_asc">Hari Terlama → Terbaru</option>
+                    <option value="siswa_asc">Per Anak (Nama A–Z, Hari Terbaru)</option>
+                    <option value="kelas_asc">Per Kelas &amp; Nama (Hari Terbaru)</option>
+                    <option value="skor_desc">Skor Kebiasaan Tertinggi</option>
+                    <option value="skor_asc">Skor Kebiasaan Terendah</option>
+                  </select>
+                ) : (
+                  <select
+                    id="sort-rekap-select"
+                    aria-label="Urutkan ringkasan siswa"
+                    value={summarySortBy}
+                    onChange={(e) =>
+                      setSummarySortBy(
+                        e.target.value as 'kelas_nama' | 'nama_asc' | 'hari_desc' | 'skor_desc' | 'skor_asc'
+                      )
+                    }
+                    className="w-full min-h-[42px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
+                  >
+                    <option value="kelas_nama">Kelas &amp; Nama A–Z</option>
+                    <option value="nama_asc">Nama Siswa A–Z</option>
+                    <option value="hari_desc">Hari Terisi Terbanyak</option>
+                    <option value="skor_desc">Skor Rata-Rata Tertinggi</option>
+                    <option value="skor_asc">Skor Rata-Rata Terendah</option>
+                  </select>
+                )}
+              </div>
+
+              <div className="lg:col-span-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setStudentUidFilter('SEMUA');
+                    setKelasFilter('SEMUA');
+                    setTanggalDari('');
+                    setTanggalSampai('');
+                    setDailySortBy('tanggal_desc');
+                    setSummarySortBy('kelas_nama');
+                  }}
+                  className="w-full min-h-[42px] px-3 py-2 text-xs font-medium text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors whitespace-nowrap"
+                >
+                  Reset Filter
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* Recap Table */}
+          {/* Segmented Mode Switcher + Summary Strip */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div
+              role="tablist"
+              aria-label="Tampilan laporan admin"
+              className="no-print inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl self-start"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={reportViewMode === 'rinci_harian'}
+                onClick={() => setReportViewMode('rinci_harian')}
+                className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                  reportViewMode === 'rinci_harian'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Rekap Rinci Per Anak (Per Hari)
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={reportViewMode === 'ringkasan_anak'}
+                onClick={() => setReportViewMode('ringkasan_anak')}
+                className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                  reportViewMode === 'ringkasan_anak'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Ringkasan Per Anak
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 font-mono tabular-nums">
+              {detailedDailyRows.length} catatan harian ·{' '}
+              {recapRows.filter((r) => r.totalHari > 0).length}/{recapRows.length} siswa mengisi
+            </p>
+          </div>
+
+          {/* Print Header Context */}
+          <div className="hidden print:block border-b border-slate-300 pb-2 text-xs text-slate-700">
+            <span className="font-semibold">Filter Laporan:</span>{' '}
+            {kelasFilter === 'SEMUA' ? 'Semua Kelas' : `Kelas ${kelasFilter}`} ·{' '}
+            {studentUidFilter === 'SEMUA'
+              ? 'Semua Siswa'
+              : studentFilterOptions.find((s) => s.uid === studentUidFilter)?.nama || 'Siswa'}{' '}
+            · Rentang: {tanggalDari || 'Awal'} s.d. {tanggalSampai || 'Sekarang'}
+          </div>
+
+          {/* Report Table Container */}
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
             {loading ? (
               <div className="p-8 text-center text-sm text-slate-500">
                 Memuat rekap laporan siswa dari server...
               </div>
+            ) : reportViewMode === 'rinci_harian' ? (
+              detailedDailyRows.length === 0 ? (
+                <div className="p-8 text-center space-y-2">
+                  <p className="text-base font-semibold text-slate-900">
+                    Belum Ada Catatan Jurnal Harian pada Filter Ini
+                  </p>
+                  <p className="text-sm text-slate-500">
+                    Siswa belum mengisi jurnal pada rentang tanggal ini, atau ubah filter kelas/siswa untuk melihat hari lainnya.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700">
+                          <th className="py-2.5 px-2.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDailySortBy((prev) =>
+                                  prev === 'tanggal_desc' ? 'tanggal_asc' : 'tanggal_desc'
+                                )
+                              }
+                              className="inline-flex items-center gap-1 hover:text-teal-800 transition-colors whitespace-nowrap"
+                            >
+                              <span>Hari / Tanggal</span>
+                              <ArrowDownUp className="w-3 h-3" aria-hidden="true" />
+                            </button>
+                          </th>
+                          <th className="py-2.5 px-2.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setDailySortBy('siswa_asc')}
+                              className="inline-flex items-center gap-1 hover:text-teal-800 transition-colors whitespace-nowrap"
+                            >
+                              <span>Siswa &amp; Kelas</span>
+                              <ArrowDownUp className="w-3 h-3" aria-hidden="true" />
+                            </button>
+                          </th>
+                          <th className="py-2.5 px-2 whitespace-nowrap">1. Bangun</th>
+                          <th className="py-2.5 px-2.5">2. Beribadah</th>
+                          <th className="py-2.5 px-2.5">3. Olahraga</th>
+                          <th className="py-2.5 px-2.5">4. Membaca</th>
+                          <th className="py-2.5 px-2.5">5. Makan Sehat</th>
+                          <th className="py-2.5 px-2.5">6. Masyarakat</th>
+                          <th className="py-2.5 px-2 whitespace-nowrap">7. Tidur</th>
+                          <th className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDailySortBy((prev) =>
+                                  prev === 'skor_desc' ? 'skor_asc' : 'skor_desc'
+                                )
+                              }
+                              className="inline-flex items-center gap-1 hover:text-teal-800 transition-colors whitespace-nowrap"
+                            >
+                              <span>Skor</span>
+                              <ArrowDownUp className="w-3 h-3" aria-hidden="true" />
+                            </button>
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-[11px] leading-snug align-top">
+                        {detailedDailyRows.map((row) => {
+                          const { entry, student, status } = row;
+                          const scoreColor =
+                            status.completedCount === 7
+                              ? 'text-teal-800'
+                              : status.completedCount >= 4
+                              ? 'text-amber-700'
+                              : 'text-red-700';
+
+                          return (
+                            <tr
+                              key={entry.id}
+                              className="hover:bg-slate-50/80 transition-colors"
+                            >
+                              <td className="py-2.5 px-2.5 font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                                {formatIndonesianDateWithDay(entry.tanggal)}
+                              </td>
+                              <td className="py-2.5 px-2.5 min-w-[125px]">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedStudentUid(student.uid)}
+                                  className="text-left text-xs font-semibold text-slate-900 hover:text-teal-800 hover:underline"
+                                >
+                                  {student.nama}
+                                </button>
+                                <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                                  Kls {student.kelas}
+                                  {student.nisn && student.nisn !== '-' ? ` · ${student.nisn}` : ''} ·{' '}
+                                  {student.agamaLabel}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-2 font-mono tabular-nums whitespace-nowrap">
+                                {status.bangunPagi ? (
+                                  <span className="font-semibold text-slate-900">{entry.bangunPagiJam}</span>
+                                ) : (
+                                  <span className="text-slate-400">Belum</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-slate-800 max-w-[165px]">
+                                {status.beribadah ? (
+                                  <span>{row.ibadahDetailText}</span>
+                                ) : (
+                                  <span className="text-slate-400">Belum diisi</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-slate-800 max-w-[155px]">
+                                {status.berolahraga ? (
+                                  <div>
+                                    <div>{entry.olahragaKegiatan}</div>
+                                    {entry.olahragaTanggal !== entry.tanggal && (
+                                      <div className="text-[10px] text-slate-500 font-mono tabular-nums">
+                                        Tgl {formatIndonesianDate(entry.olahragaTanggal)}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">Belum diisi</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-slate-800 max-w-[165px]">
+                                {status.gemarMembaca ? (
+                                  <div>
+                                    <div>{entry.membacaKegiatan}</div>
+                                    {entry.membacaTanggal !== entry.tanggal && (
+                                      <div className="text-[10px] text-slate-500 font-mono tabular-nums">
+                                        Tgl {formatIndonesianDate(entry.membacaTanggal)}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">Belum diisi</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-slate-800 max-w-[180px]">
+                                {status.makanSehat ? (
+                                  <div className="space-y-0.5">
+                                    <div className="font-semibold text-slate-900 tabular-nums">
+                                      {status.makanCount}/3 makan
+                                    </div>
+                                    {entry.makanPagi && (
+                                      <div>
+                                        <span className="text-slate-500">Pagi:</span>{' '}
+                                        {entry.makanPagiMenu || 'Ya'}
+                                      </div>
+                                    )}
+                                    {entry.makanSiang && (
+                                      <div>
+                                        <span className="text-slate-500">Siang:</span>{' '}
+                                        {entry.makanSiangMenu || 'Ya'}
+                                      </div>
+                                    )}
+                                    {entry.makanMalam && (
+                                      <div>
+                                        <span className="text-slate-500">Malam:</span>{' '}
+                                        {entry.makanMalamMenu || 'Ya'}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">Belum diisi</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-slate-800 max-w-[155px]">
+                                {status.bermasyarakat ? (
+                                  <div>
+                                    <div>{entry.bermasyarakatKegiatan}</div>
+                                    {entry.bermasyarakatTanggal !== entry.tanggal && (
+                                      <div className="text-[10px] text-slate-500 font-mono tabular-nums">
+                                        Tgl {formatIndonesianDate(entry.bermasyarakatTanggal)}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">Belum diisi</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-2 font-mono tabular-nums whitespace-nowrap">
+                                {status.tidurCepat ? (
+                                  <span className="font-semibold text-slate-900">{entry.tidurCepatJam}</span>
+                                ) : (
+                                  <span className="text-slate-400">Belum</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                                <div className={`font-mono tabular-nums font-bold ${scoreColor}`}>
+                                  {status.completedCount}/7 ({status.percentage}%)
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedStudentUid(student.uid)}
+                                  className="no-print mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-teal-800 hover:underline"
+                                >
+                                  <Eye className="w-3 h-3" aria-hidden="true" />
+                                  <span>Detail</span>
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {studentsWithoutEntries.length > 0 && (
+                    <div className="border-t border-slate-200 bg-[#FAF9F6] px-4 py-3 text-xs text-slate-600">
+                      <span className="font-semibold text-slate-800">
+                        Belum mengisi jurnal pada filter ini ({studentsWithoutEntries.length} siswa):
+                      </span>{' '}
+                      {studentsWithoutEntries
+                        .map((r) => `${r.student.nama} (${r.student.kelas})`)
+                        .join(', ')}
+                    </div>
+                  )}
+                </>
+              )
             ) : recapRows.length === 0 ? (
               <div className="p-8 text-center space-y-2">
                 <p className="text-base font-semibold text-slate-900">
@@ -558,48 +1011,148 @@ export function AdminRecapView({
                       <th className="py-3 px-4">Kelas</th>
                       <th className="py-3 px-4">Agama</th>
                       <th className="py-3 px-4 text-right">Hari Terisi</th>
+                      <th className="py-3 px-4 text-right">Sholat</th>
                       <th className="py-3 px-4">Rata Bangun / Tidur</th>
                       <th className="py-3 px-4 text-right">Skor Rata-Rata</th>
                       <th className="py-3 px-4 text-right no-print">Detail Per Anak</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-sm">
-                    {recapRows.map((row) => (
-                      <tr
-                        key={row.student.uid}
-                        className="hover:bg-slate-50/80 transition-colors"
-                      >
-                        <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900">{row.student.nama}</div>
-                          <div className="text-xs text-slate-500 font-mono tabular-nums">
-                            {row.student.nisn ? `NISN ${row.student.nisn}` : 'Tanpa NISN'}
-                          </div>
-                        </td>
-                        <td className="py-3 px-4 font-medium text-slate-700 tabular-nums">
-                          {row.student.kelas}
-                        </td>
-                        <td className="py-3 px-4 text-slate-600">{row.student.agamaLabel}</td>
-                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900">
-                          {row.totalHari} hari
-                        </td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-700">
-                          {row.rataJamBangun} / {row.rataJamTidur}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-teal-800">
-                          {row.rataRataKebiasaan}/7 ({row.persentaseKelengkapan}%)
-                        </td>
-                        <td className="py-3 px-4 text-right no-print">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedStudentUid(row.student.uid)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-lg transition-colors whitespace-nowrap"
-                          >
-                            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Lihat Rekap</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                    {recapRows.map((row) => {
+                      const isExpanded = Boolean(expandedStudentUids[row.student.uid]);
+                      const sortedStudentEntries = sortEntriesList(
+                        row.entries,
+                        dailySortBy === 'tanggal_asc' ? 'tanggal_asc' : 'tanggal_desc'
+                      );
+
+                      return (
+                        <React.Fragment key={row.student.uid}>
+                          <tr className="hover:bg-slate-50/80 transition-colors">
+                            <td className="py-3 px-4">
+                              <div className="font-semibold text-slate-900">{row.student.nama}</div>
+                              <div className="text-xs text-slate-500 font-mono tabular-nums">
+                                {row.student.nisn && row.student.nisn !== '-'
+                                  ? `NISN ${row.student.nisn}`
+                                  : 'Tanpa NISN'}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 font-medium text-slate-700 tabular-nums">
+                              {row.student.kelas}
+                            </td>
+                            <td className="py-3 px-4 text-slate-600">{row.student.agamaLabel}</td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900">
+                              {row.totalHari} hari
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums text-xs text-slate-700">
+                              {row.totalSholatMaksimal > 0
+                                ? `${row.totalSholatTerisi}/${row.totalSholatMaksimal}`
+                                : '-'}
+                            </td>
+                            <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-700">
+                              {row.rataJamBangun} / {row.rataJamTidur}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-teal-800">
+                              {row.rataRataKebiasaan}/7 ({row.persentaseKelengkapan}%)
+                            </td>
+                            <td className="py-3 px-4 text-right no-print">
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  aria-expanded={isExpanded}
+                                  onClick={() => toggleExpandStudent(row.student.uid)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                                >
+                                  {isExpanded ? (
+                                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                                  ) : (
+                                    <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                                  )}
+                                  <span>Rincian ({row.totalHari})</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedStudentUid(row.student.uid)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-lg transition-colors whitespace-nowrap"
+                                >
+                                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>Lihat Rekap</span>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+
+                          {isExpanded && (
+                            <tr className="bg-[#FAF9F6]">
+                              <td colSpan={8} className="px-4 py-3 border-t border-slate-200">
+                                {sortedStudentEntries.length === 0 ? (
+                                  <p className="text-xs text-slate-500 py-2">
+                                    Siswa ini belum mengisi jurnal pada rentang filter tanggal yang dipilih.
+                                  </p>
+                                ) : (
+                                  <div className="overflow-x-auto">
+                                    <table className="w-full text-left border-collapse text-xs">
+                                      <thead>
+                                        <tr className="border-b border-slate-200 text-slate-500">
+                                          <th className="py-2 pr-3 font-semibold">Tanggal</th>
+                                          <th className="py-2 pr-3 font-semibold">Bangun</th>
+                                          <th className="py-2 pr-3 font-semibold">Ibadah</th>
+                                          <th className="py-2 pr-3 font-semibold">Olahraga</th>
+                                          <th className="py-2 pr-3 font-semibold">Membaca</th>
+                                          <th className="py-2 pr-3 font-semibold">Makan</th>
+                                          <th className="py-2 pr-3 font-semibold">Bermasyarakat</th>
+                                          <th className="py-2 pr-3 font-semibold">Tidur</th>
+                                          <th className="py-2 text-right font-semibold">Skor</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody className="divide-y divide-slate-200/80">
+                                        {sortedStudentEntries.map((entry) => {
+                                          const st = computeHabitStatus(entry);
+                                          return (
+                                            <tr key={entry.id}>
+                                              <td className="py-2 pr-3 font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                                                {formatIndonesianDateWithDay(entry.tanggal)}
+                                              </td>
+                                              <td className="py-2 pr-3 font-mono tabular-nums">
+                                                {st.bangunPagi ? entry.bangunPagiJam : 'Belum'}
+                                              </td>
+                                              <td className="py-2 pr-3 text-slate-700">
+                                                {st.beribadah
+                                                  ? entry.ibadahMode === 'islam'
+                                                    ? `${st.ibadahDetailCount}/5 sholat`
+                                                    : entry.ibadahNonIslam.kegiatan
+                                                  : 'Belum'}
+                                              </td>
+                                              <td className="py-2 pr-3 text-slate-700">
+                                                {st.berolahraga ? entry.olahragaKegiatan : 'Belum'}
+                                              </td>
+                                              <td className="py-2 pr-3 text-slate-700">
+                                                {st.gemarMembaca ? entry.membacaKegiatan : 'Belum'}
+                                              </td>
+                                              <td className="py-2 pr-3 font-mono tabular-nums text-slate-700">
+                                                {st.makanSehat ? `${st.makanCount}/3` : 'Belum'}
+                                              </td>
+                                              <td className="py-2 pr-3 text-slate-700">
+                                                {st.bermasyarakat ? entry.bermasyarakatKegiatan : 'Belum'}
+                                              </td>
+                                              <td className="py-2 pr-3 font-mono tabular-nums">
+                                                {st.tidurCepat ? entry.tidurCepatJam : 'Belum'}
+                                              </td>
+                                              <td className="py-2 text-right font-mono tabular-nums font-semibold text-teal-800 whitespace-nowrap">
+                                                {st.completedCount}/7
+                                              </td>
+                                            </tr>
+                                          );
+                                        })}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -616,8 +1169,8 @@ export function AdminRecapView({
           aria-labelledby="modal-detail-siswa-title"
           className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
-          <div className="bg-white w-full sm:max-w-3xl max-h-[90vh] rounded-t-3xl sm:rounded-2xl border border-slate-200 flex flex-col overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+          <div className="bg-white w-full sm:max-w-4xl max-h-[90vh] rounded-t-3xl sm:rounded-2xl border border-slate-200 flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold tracking-wide text-teal-800">
                   {SCHOOL_NAME}
@@ -630,23 +1183,46 @@ export function AdminRecapView({
                   {selectedRow.totalHari} hari tercatat · Rata-rata {selectedRow.rataRataKebiasaan}/7
                 </p>
               </div>
-              <button
-                type="button"
-                aria-label="Tutup detail siswa"
-                onClick={() => setSelectedStudentUid(null)}
-                className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700 transition-colors"
-              >
-                <X className="w-5 h-5" aria-hidden="true" />
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Urutkan catatan harian siswa"
+                  value={modalSortBy}
+                  onChange={(e) => setModalSortBy(e.target.value as ModalEntrySortOption)}
+                  className="min-h-[38px] px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
+                >
+                  <option value="tanggal_desc">Hari Terbaru → Terlama</option>
+                  <option value="tanggal_asc">Hari Terlama → Terbaru</option>
+                  <option value="skor_desc">Skor Tertinggi</option>
+                  <option value="skor_asc">Skor Terendah</option>
+                </select>
+                {sortedModalEntries.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleExportSingleStudentCsv(selectedRow)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] text-xs font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-xl transition-colors whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Export CSV Anak Ini</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Tutup detail siswa"
+                  onClick={() => setSelectedStudentUid(null)}
+                  className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700 transition-colors"
+                >
+                  <X className="w-5 h-5" aria-hidden="true" />
+                </button>
+              </div>
             </div>
 
             <div className="p-5 overflow-y-auto space-y-4">
-              {selectedRow.entries.length === 0 ? (
+              {sortedModalEntries.length === 0 ? (
                 <p className="text-sm text-slate-500 text-center py-6">
                   Siswa ini belum mengisi catatan jurnal pada rentang filter yang dipilih.
                 </p>
               ) : (
-                selectedRow.entries.map((entry) => {
+                sortedModalEntries.map((entry) => {
                   const status = computeHabitStatus(entry);
                   return (
                     <article
@@ -655,7 +1231,7 @@ export function AdminRecapView({
                     >
                       <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
                         <h3 className="text-sm font-bold text-slate-900">
-                          Tanggal: {formatIndonesianDate(entry.tanggal)}
+                          {formatIndonesianDateWithDay(entry.tanggal)}
                         </h3>
                         <span className="text-xs font-mono tabular-nums font-semibold text-teal-800">
                           Skor {status.completedCount}/7 ({status.percentage}%)

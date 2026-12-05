@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   aggregateStudentRecaps,
   authenticateRegisteredStudent,
+  buildDetailedDailyRecaps,
   buildFirebaseConsoleDatabaseUrl,
   buildJournalEntryId,
   buildPinJournalEntryId,
@@ -13,6 +14,9 @@ import {
   computeHabitStatus,
   createEmptyJournalEntry,
   exportRecapToCsv,
+  formatIbadahDetailText,
+  formatIndonesianDateWithDay,
+  formatMakanDetailText,
   getRecentDateList,
   getVisibleTabsForRole,
   hashStudentPin,
@@ -20,6 +24,7 @@ import {
   mergeStudentsWithRegistered,
   normalizeEmailDocId,
   resolveFirebaseDatabaseEngine,
+  sortEntriesList,
   toStudentProfileFromRegistered,
   validateJournalBeforeSave,
   validateNewAdminInput,
@@ -387,6 +392,109 @@ test('buildPinJournalEntryId and getRecentDateList produce exact 80-char PIN doc
   assert.deepEqual(dates, ['2026-03-02', '2026-03-01', '2026-02-28', '2026-02-27']);
   assert.deepEqual(getRecentDateList('bad-date', 4), []);
 });
+
+test('buildDetailedDailyRecaps filters by student, date range, and sorts per day, child, and score', () => {
+  const e1Day1 = createEmptyJournalEntry(sampleIslamStudent, '2026-12-01');
+  e1Day1.bangunPagiDone = true;
+  e1Day1.bangunPagiJam = '05:00';
+  e1Day1.ibadahIslam = { subuh: true, duhur: true, ashar: false, magrib: true, isya: false };
+  e1Day1.makanPagi = true;
+  e1Day1.makanPagiMenu = 'Nasi telor';
+
+  const e1Day3 = createEmptyJournalEntry(sampleIslamStudent, '2026-12-03');
+  e1Day3.bangunPagiDone = true;
+  e1Day3.bangunPagiJam = '04:45';
+  e1Day3.ibadahIslam = { subuh: true, duhur: true, ashar: true, magrib: true, isya: true };
+  e1Day3.olahragaDone = true;
+  e1Day3.olahragaKegiatan = 'Lari pagi';
+  e1Day3.membacaDone = true;
+  e1Day3.membacaKegiatan = 'Buku IPA';
+  e1Day3.makanPagi = true;
+  e1Day3.makanSiang = true;
+  e1Day3.bermasyarakatDone = true;
+  e1Day3.bermasyarakatKegiatan = 'Menyapu halaman';
+  e1Day3.tidurCepatDone = true;
+  e1Day3.tidurCepatJam = '20:45';
+
+  const e2Day2 = createEmptyJournalEntry(sampleNonIslamStudent, '2026-12-02');
+  e2Day2.ibadahNonIslam = {
+    agama: 'Hindu',
+    terlaksana: true,
+    kegiatan: 'Trisandya pagi',
+    jam: '06:00',
+  };
+  e2Day2.olahragaDone = true;
+  e2Day2.olahragaKegiatan = 'Bulu tangkis';
+
+  const allEntries = [e1Day1, e1Day3, e2Day2];
+  const allStudents = [sampleIslamStudent, sampleNonIslamStudent];
+
+  // Default: newest day first
+  const descRows = buildDetailedDailyRecaps(allStudents, allEntries, { sortBy: 'tanggal_desc' });
+  assert.deepEqual(
+    descRows.map((r) => `${r.student.nama}:${r.entry.tanggal}`),
+    ['Ahmad Fauzi:2026-12-03', 'Made Wirawan:2026-12-02', 'Ahmad Fauzi:2026-12-01']
+  );
+
+  // Oldest day first
+  const ascRows = buildDetailedDailyRecaps(allStudents, allEntries, { sortBy: 'tanggal_asc' });
+  assert.deepEqual(
+    ascRows.map((r) => `${r.student.nama}:${r.entry.tanggal}`),
+    ['Ahmad Fauzi:2026-12-01', 'Made Wirawan:2026-12-02', 'Ahmad Fauzi:2026-12-03']
+  );
+
+  // Grouped by student name A-Z, newest day first per child
+  const byStudent = buildDetailedDailyRecaps(allStudents, allEntries, { sortBy: 'siswa_asc' });
+  assert.deepEqual(
+    byStudent.map((r) => `${r.student.nama}:${r.entry.tanggal}`),
+    ['Ahmad Fauzi:2026-12-03', 'Ahmad Fauzi:2026-12-01', 'Made Wirawan:2026-12-02']
+  );
+
+  // Score descending & ascending
+  const byScoreDesc = buildDetailedDailyRecaps(allStudents, allEntries, { sortBy: 'skor_desc' });
+  assert.equal(byScoreDesc[0].status.completedCount, 7);
+  assert.equal(byScoreDesc[2].status.completedCount, 2);
+
+  // Date range & student filter
+  const rangeFiltered = buildDetailedDailyRecaps(allStudents, allEntries, {
+    tanggalDari: '2026-12-02',
+    tanggalSampai: '2026-12-03',
+  });
+  assert.equal(rangeFiltered.length, 2);
+
+  const singleChild = buildDetailedDailyRecaps(allStudents, allEntries, {
+    studentUidFilter: 'stu_01',
+    sortBy: 'tanggal_asc',
+  });
+  assert.deepEqual(
+    singleChild.map((r) => r.entry.tanggal),
+    ['2026-12-01', '2026-12-03']
+  );
+
+  // Detail formatters & modal sort
+  assert.equal(formatIbadahDetailText(e1Day1), '3/5 (Subuh, Duhur, Magrib)');
+  assert.equal(formatIbadahDetailText(e2Day2), 'Hindu: Jam 06:00 · Trisandya pagi');
+  assert.equal(formatMakanDetailText(e1Day1), '1/3 (Pagi: Nasi telor)');
+  assert.match(formatIndonesianDateWithDay('2026-12-04'), /^Jum, 4 Des 2026$/);
+
+  const sortedModalAsc = sortEntriesList([e1Day3, e1Day1], 'tanggal_asc');
+  assert.deepEqual(
+    sortedModalAsc.map((e) => e.tanggal),
+    ['2026-12-01', '2026-12-03']
+  );
+
+  // CSV preserveOrder keeps ascending sort when requested
+  const csvAsc = exportRecapToCsv(
+    allStudents,
+    ascRows.map((r) => r.entry),
+    { preserveOrder: true }
+  );
+  const idx01 = csvAsc.indexOf('2026-12-01');
+  const idx03 = csvAsc.indexOf('2026-12-03');
+  assert.ok(idx01 > 0 && idx03 > idx01);
+  assert.ok(csvAsc.includes('0091234567'));
+});
+
 
 
 

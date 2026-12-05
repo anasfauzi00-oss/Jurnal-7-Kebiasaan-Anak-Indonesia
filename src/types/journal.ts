@@ -116,3 +116,26 @@ export interface StudentRecapRow {
   entries: JournalEntry[];
   latestEntry: JournalEntry | null;
 }
+
+export type DailySortOption =
+  | 'tanggal_desc'
+  | 'tanggal_asc'
+  | 'siswa_asc'
+  | 'kelas_asc'
+  | 'skor_desc'
+  | 'skor_asc';
+
+export type ModalEntrySortOption =
+  | 'tanggal_desc'
+  | 'tanggal_asc'
+  | 'skor_desc'
+  | 'skor_asc';
+
+export interface DetailedDailyRecapRow {
+  entry: JournalEntry;
+  student: StudentProfile;
+  status: HabitStatusSummary;
+  ibadahDetailText: string;
+  makanDetailText: string;
+}
+

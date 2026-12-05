@@ -967,7 +967,7 @@ function MainApp() {
         onExitSession={handleExitSession}
       />
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
         {authError && (
           <div
             role="alert"
@@ -1046,7 +1046,7 @@ function MainApp() {
         {activeTab === 'hosting' && !isStudentLinkMode && <HostingGuideView />}
       </main>
 
-      <footer className="no-print max-w-6xl mx-auto px-4 sm:px-6 pt-10 pb-4 text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-2 border-t border-slate-200 mt-10">
+      <footer className="no-print max-w-7xl mx-auto px-4 sm:px-6 pt-10 pb-4 text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-2 border-t border-slate-200 mt-10">
         <span>Jurnal 7 Kebiasaan Anak Indonesia Hebat SMP NEGERI 1 KEMANGKON</span>
         <span>
           {activeRole === 'admin' ? 'Mode Admin Sekolah' : `Akun Siswa · ${activeStudent.nama}`}

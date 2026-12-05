@@ -1,6 +1,9 @@
 import type {
+  DailySortOption,
+  DetailedDailyRecapRow,
   HabitStatusSummary,
   JournalEntry,
+  ModalEntrySortOption,
   NavTab,
   RegisteredStudent,
   StudentProfile,
@@ -604,16 +607,28 @@ export function aggregateStudentRecaps(
     kelasFilter?: string;
     searchQuery?: string;
     tanggalFilter?: string;
+    tanggalDari?: string;
+    tanggalSampai?: string;
+    studentUidFilter?: string;
   }
 ): StudentRecapRow[] {
   const kelasFilter = options?.kelasFilter?.trim() || 'SEMUA';
   const searchQuery = options?.searchQuery?.trim().toLowerCase() || '';
   const tanggalFilter = options?.tanggalFilter?.trim() || '';
+  const tanggalDari = options?.tanggalDari?.trim() || '';
+  const tanggalSampai = options?.tanggalSampai?.trim() || '';
+  const studentUidFilter = options?.studentUidFilter?.trim() || 'SEMUA';
 
   const entriesByUid = new Map<string, JournalEntry[]>();
 
   for (const entry of entries) {
     if (tanggalFilter && entry.tanggal !== tanggalFilter) {
+      continue;
+    }
+    if (tanggalDari && entry.tanggal < tanggalDari) {
+      continue;
+    }
+    if (tanggalSampai && entry.tanggal > tanggalSampai) {
       continue;
     }
     const list = entriesByUid.get(entry.studentUid) ?? [];
@@ -643,6 +658,9 @@ export function aggregateStudentRecaps(
   const rows: StudentRecapRow[] = [];
 
   for (const student of studentMap.values()) {
+    if (studentUidFilter !== 'SEMUA' && student.uid !== studentUidFilter) {
+      continue;
+    }
     if (kelasFilter !== 'SEMUA' && student.kelas !== kelasFilter) {
       continue;
     }
@@ -719,6 +737,172 @@ export function aggregateStudentRecaps(
   });
 }
 
+export function formatIbadahDetailText(entry: JournalEntry): string {
+  if (entry.ibadahMode === 'islam') {
+    const donePrayers: string[] = [];
+    if (entry.ibadahIslam.subuh) donePrayers.push('Subuh');
+    if (entry.ibadahIslam.duhur) donePrayers.push('Duhur');
+    if (entry.ibadahIslam.ashar) donePrayers.push('Ashar');
+    if (entry.ibadahIslam.magrib) donePrayers.push('Magrib');
+    if (entry.ibadahIslam.isya) donePrayers.push('Isya');
+    if (donePrayers.length === 0) return 'Belum diisi (0/5)';
+    return `${donePrayers.length}/5 (${donePrayers.join(', ')})`;
+  }
+  if (entry.ibadahNonIslam.terlaksana && entry.ibadahNonIslam.kegiatan.trim().length > 0) {
+    const jamPrefix = entry.ibadahNonIslam.jam ? `Jam ${entry.ibadahNonIslam.jam} · ` : '';
+    return `${entry.ibadahNonIslam.agama}: ${jamPrefix}${entry.ibadahNonIslam.kegiatan.trim()}`;
+  }
+  return 'Belum diisi';
+}
+
+export function formatMakanDetailText(entry: JournalEntry): string {
+  const parts: string[] = [];
+  if (entry.makanPagi) {
+    parts.push(`Pagi: ${entry.makanPagiMenu.trim() || 'Terlaksana'}`);
+  }
+  if (entry.makanSiang) {
+    parts.push(`Siang: ${entry.makanSiangMenu.trim() || 'Terlaksana'}`);
+  }
+  if (entry.makanMalam) {
+    parts.push(`Malam: ${entry.makanMalamMenu.trim() || 'Terlaksana'}`);
+  }
+  if (parts.length === 0) return 'Belum diisi';
+  return `${parts.length}/3 (${parts.join(' · ')})`;
+}
+
+export function sortEntriesList(
+  entries: JournalEntry[],
+  sortBy: ModalEntrySortOption = 'tanggal_desc'
+): JournalEntry[] {
+  return [...entries].sort((a, b) => {
+    if (sortBy === 'tanggal_asc') {
+      return a.tanggal.localeCompare(b.tanggal);
+    }
+    if (sortBy === 'skor_desc') {
+      const diff = computeHabitStatus(b).completedCount - computeHabitStatus(a).completedCount;
+      return diff !== 0 ? diff : b.tanggal.localeCompare(a.tanggal);
+    }
+    if (sortBy === 'skor_asc') {
+      const diff = computeHabitStatus(a).completedCount - computeHabitStatus(b).completedCount;
+      return diff !== 0 ? diff : b.tanggal.localeCompare(a.tanggal);
+    }
+    return b.tanggal.localeCompare(a.tanggal);
+  });
+}
+
+export function buildDetailedDailyRecaps(
+  students: StudentProfile[],
+  entries: JournalEntry[],
+  options?: {
+    kelasFilter?: string;
+    searchQuery?: string;
+    studentUidFilter?: string;
+    tanggalFilter?: string;
+    tanggalDari?: string;
+    tanggalSampai?: string;
+    sortBy?: DailySortOption;
+  }
+): DetailedDailyRecapRow[] {
+  const kelasFilter = options?.kelasFilter?.trim() || 'SEMUA';
+  const searchQuery = options?.searchQuery?.trim().toLowerCase() || '';
+  const studentUidFilter = options?.studentUidFilter?.trim() || 'SEMUA';
+  const tanggalFilter = options?.tanggalFilter?.trim() || '';
+  const tanggalDari = options?.tanggalDari?.trim() || '';
+  const tanggalSampai = options?.tanggalSampai?.trim() || '';
+  const sortBy: DailySortOption = options?.sortBy || 'tanggal_desc';
+
+  const studentByUid = new Map<string, StudentProfile>();
+  for (const s of students) {
+    studentByUid.set(s.uid, s);
+  }
+
+  const rows: DetailedDailyRecapRow[] = [];
+
+  for (const entry of entries) {
+    if (tanggalFilter && entry.tanggal !== tanggalFilter) continue;
+    if (tanggalDari && entry.tanggal < tanggalDari) continue;
+    if (tanggalSampai && entry.tanggal > tanggalSampai) continue;
+
+    const student: StudentProfile = studentByUid.get(entry.studentUid) ?? {
+      uid: entry.studentUid,
+      nama: entry.studentNama,
+      kelas: entry.studentKelas,
+      nisn: '-',
+      agamaMode: entry.ibadahMode,
+      agamaLabel:
+        entry.ibadahMode === 'islam' ? 'Islam' : entry.ibadahNonIslam.agama || 'Non-Islam',
+      email: '',
+    };
+
+    if (studentUidFilter !== 'SEMUA' && student.uid !== studentUidFilter) continue;
+    if (kelasFilter !== 'SEMUA' && student.kelas !== kelasFilter) continue;
+
+    if (searchQuery) {
+      const haystacks = [
+        student.nama,
+        student.kelas,
+        student.nisn,
+        entry.olahragaKegiatan,
+        entry.membacaKegiatan,
+        entry.bermasyarakatKegiatan,
+        entry.makanPagiMenu,
+        entry.makanSiangMenu,
+        entry.makanMalamMenu,
+        entry.ibadahNonIslam.kegiatan,
+      ];
+      const matched = haystacks.some((h) => h && h.toLowerCase().includes(searchQuery));
+      if (!matched) continue;
+    }
+
+    const status = computeHabitStatus(entry);
+    rows.push({
+      entry,
+      student,
+      status,
+      ibadahDetailText: formatIbadahDetailText(entry),
+      makanDetailText: formatMakanDetailText(entry),
+    });
+  }
+
+  return rows.sort((a, b) => {
+    if (sortBy === 'tanggal_asc') {
+      const d = a.entry.tanggal.localeCompare(b.entry.tanggal);
+      if (d !== 0) return d;
+      const k = a.student.kelas.localeCompare(b.student.kelas);
+      return k !== 0 ? k : a.student.nama.localeCompare(b.student.nama);
+    }
+    if (sortBy === 'siswa_asc') {
+      const n = a.student.nama.localeCompare(b.student.nama);
+      if (n !== 0) return n;
+      return b.entry.tanggal.localeCompare(a.entry.tanggal);
+    }
+    if (sortBy === 'kelas_asc') {
+      const k = a.student.kelas.localeCompare(b.student.kelas);
+      if (k !== 0) return k;
+      const n = a.student.nama.localeCompare(b.student.nama);
+      if (n !== 0) return n;
+      return b.entry.tanggal.localeCompare(a.entry.tanggal);
+    }
+    if (sortBy === 'skor_desc') {
+      const s = b.status.completedCount - a.status.completedCount;
+      if (s !== 0) return s;
+      const d = b.entry.tanggal.localeCompare(a.entry.tanggal);
+      return d !== 0 ? d : a.student.nama.localeCompare(b.student.nama);
+    }
+    if (sortBy === 'skor_asc') {
+      const s = a.status.completedCount - b.status.completedCount;
+      if (s !== 0) return s;
+      const d = b.entry.tanggal.localeCompare(a.entry.tanggal);
+      return d !== 0 ? d : a.student.nama.localeCompare(b.student.nama);
+    }
+    // Default: tanggal_desc (Hari Terbaru -> Terlama)
+    const d = b.entry.tanggal.localeCompare(a.entry.tanggal);
+    if (d !== 0) return d;
+    const k = a.student.kelas.localeCompare(b.student.kelas);
+    return k !== 0 ? k : a.student.nama.localeCompare(b.student.nama);
+  });
+}
+
 function escapeCsvCell(value: string | number | boolean): string {
   const str = String(value ?? '');
   if (str.includes(',') || str.includes('"') || str.includes('\n')) {
@@ -729,12 +913,14 @@ function escapeCsvCell(value: string | number | boolean): string {
 
 export function exportRecapToCsv(
   students: StudentProfile[],
-  entries: JournalEntry[]
+  entries: JournalEntry[],
+  options?: { preserveOrder?: boolean }
 ): string {
   const headers = [
     'Sekolah',
     'Tanggal Jurnal',
     'Nama Siswa',
+    'NISN',
     'Kelas',
     'Agama',
     'Bangun Pagi (Jam)',
@@ -759,10 +945,12 @@ export function exportRecapToCsv(
   ];
 
   const studentByUid = new Map(students.map((s) => [s.uid, s]));
-  const sortedEntries = [...entries].sort((a, b) => {
-    if (a.tanggal !== b.tanggal) return b.tanggal.localeCompare(a.tanggal);
-    return a.studentNama.localeCompare(b.studentNama);
-  });
+  const sortedEntries = options?.preserveOrder
+    ? [...entries]
+    : [...entries].sort((a, b) => {
+        if (a.tanggal !== b.tanggal) return b.tanggal.localeCompare(a.tanggal);
+        return a.studentNama.localeCompare(b.studentNama);
+      });
 
   const lines = [headers.map(escapeCsvCell).join(',')];
 
@@ -783,6 +971,7 @@ export function exportRecapToCsv(
       SCHOOL_NAME,
       e.tanggal,
       e.studentNama,
+      profile?.nisn || '-',
       e.studentKelas,
       agamaDisplay,
       e.bangunPagiDone ? e.bangunPagiJam : 'Belum diisi',
@@ -820,6 +1009,14 @@ export function formatIndonesianDate(isoDate: string): string {
     'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
   ];
   return `${d} ${months[m - 1] ?? ''} ${y}`;
+}
+
+export function formatIndonesianDateWithDay(isoDate: string): string {
+  if (!isValidDateFormat(isoDate)) return isoDate;
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  const days = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+  return `${days[dt.getDay()] ?? ''}, ${formatIndonesianDate(isoDate)}`;
 }
 
 export type FirebaseDatabaseEngineMode = 'rtdb' | 'firestore';
