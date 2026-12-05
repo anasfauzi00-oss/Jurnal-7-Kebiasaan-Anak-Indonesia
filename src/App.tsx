@@ -54,6 +54,7 @@ import {
   buildJournalEntryId,
   buildStudentCredentialVariants,
   createEmptyJournalEntry,
+  formatFirebaseAuthError,
   getRecentDateList,
   getTodayLocalDate,
   getVisibleTabsForRole,
@@ -147,6 +148,7 @@ function MainApp() {
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authUnauthorizedDomain, setAuthUnauthorizedDomain] = useState<string | null>(null);
 
   // Demo / Local fallback state (shared between Admin and Student Link in local/preview mode)
   const [demoStudents, setDemoStudents] = useState<StudentProfile[]>(loadLocalStudents);
@@ -574,14 +576,16 @@ function MainApp() {
     setActivePinSession(null);
     setAuthLoading(true);
     setAuthError(null);
+    setAuthUnauthorizedDomain(null);
     try {
       await signInWithGoogle();
     } catch (err) {
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : 'Login Google dibatalkan atau pop-up diblokir browser.'
+      const formatted = formatFirebaseAuthError(
+        err,
+        typeof window !== 'undefined' ? window.location.hostname : ''
       );
+      setAuthError(formatted.message);
+      setAuthUnauthorizedDomain(formatted.unauthorizedDomain);
     } finally {
       setAuthLoading(false);
     }
@@ -654,6 +658,7 @@ function MainApp() {
     setActiveTab('jurnal');
     setFeedback(null);
     setAuthError(null);
+    setAuthUnauthorizedDomain(null);
     return null;
   };
 
@@ -670,6 +675,7 @@ function MainApp() {
     setSessionMode('login');
     setFeedback(null);
     setAuthError(null);
+    setAuthUnauthorizedDomain(null);
   };
 
   const handleEnterDemoStudent = (uid: string) => {
@@ -706,6 +712,7 @@ function MainApp() {
     setActiveTab('jurnal');
     setFeedback(null);
     setAuthError(null);
+    setAuthUnauthorizedDomain(null);
   };
 
   const handleSaveProfile = async (updatedProfile: StudentProfile) => {
@@ -968,6 +975,7 @@ function MainApp() {
         isStudentLinkMode={isStudentLinkMode}
         authLoading={authLoading}
         authError={authError}
+        authUnauthorizedDomain={authUnauthorizedDomain}
         onLoginStudentGoogle={() => handleGoogleLogin('student')}
         onLoginStudentCredentials={handleLoginStudentCredentials}
         onLoginAdminGoogle={() => handleGoogleLogin('admin')}

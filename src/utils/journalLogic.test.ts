@@ -4,6 +4,7 @@ import {
   aggregateStudentRecaps,
   authenticateRegisteredStudent,
   buildDetailedDailyRecaps,
+  buildFirebaseAuthSettingsUrl,
   buildFirebaseConsoleDatabaseUrl,
   buildJournalEntryId,
   buildPinJournalEntryId,
@@ -14,6 +15,7 @@ import {
   computeHabitStatus,
   createEmptyJournalEntry,
   exportRecapToCsv,
+  formatFirebaseAuthError,
   formatIbadahDetailText,
   formatIndonesianDateWithDay,
   formatMakanDetailText,
@@ -501,6 +503,33 @@ test('buildDetailedDailyRecaps filters by student, date range, and sorts per day
   assert.ok(idx01 > 0 && idx03 > idx01);
   assert.ok(csvAsc.includes('0091234567'));
 });
+
+test('formatFirebaseAuthError and buildFirebaseAuthSettingsUrl translate unauthorized-domain cleanly', () => {
+  const host = 'jurnal-7-kebiasaan-anak-indonesia-h-delta.vercel.app';
+  const unauthRes = formatFirebaseAuthError(
+    { code: 'auth/unauthorized-domain', message: 'Firebase: Error (auth/unauthorized-domain).' },
+    host
+  );
+  assert.equal(unauthRes.unauthorizedDomain, host);
+  assert.ok(unauthRes.message.includes(host));
+  assert.ok(unauthRes.message.includes('Authorized domains'));
+
+  const msgOnlyRes = formatFirebaseAuthError(
+    new Error('Firebase: Error (auth/unauthorized-domain)'),
+    'ais-dev-demo.run.app'
+  );
+  assert.equal(msgOnlyRes.unauthorizedDomain, 'ais-dev-demo.run.app');
+
+  const blockedRes = formatFirebaseAuthError({ code: 'auth/popup-blocked' }, host);
+  assert.equal(blockedRes.unauthorizedDomain, null);
+  assert.ok(blockedRes.message.includes('diblokir'));
+
+  assert.equal(
+    buildFirebaseAuthSettingsUrl('gen-lang-client-0270647476'),
+    'https://console.firebase.google.com/project/gen-lang-client-0270647476/authentication/settings'
+  );
+});
+
 
 
 

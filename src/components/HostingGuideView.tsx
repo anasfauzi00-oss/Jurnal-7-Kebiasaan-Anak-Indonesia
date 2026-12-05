@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Check, Copy, Database, ExternalLink, Server, Smartphone } from 'lucide-react';
 import rtdbRulesRaw from '../../database.rules.json?raw';
 import { ACTIVE_DATABASE_INFO } from '../lib/firebase';
-import { buildStudentLinkUrl } from '../utils/journalLogic';
+import { buildFirebaseAuthSettingsUrl, buildStudentLinkUrl } from '../utils/journalLogic';
 
 export function HostingGuideView() {
   const origin =
@@ -168,7 +168,16 @@ export function HostingGuideView() {
               </div>
             </li>
             <li>
-              <strong>Langkah Penting Login Google:</strong> Setelah dapat domain (misal <code className="font-mono text-xs">jurnal-smp.vercel.app</code>), buka <strong>Firebase Console &gt; Authentication &gt; Settings &gt; Authorized domains</strong>, lalu tambahkan domain tersebut agar siswa bisa login Google dari HP.
+              <strong>Langkah Penting Login Google (Mencegah error auth/unauthorized-domain):</strong> Setelah dapat domain (misal <code className="font-mono text-xs">jurnal-smp.vercel.app</code> atau domain pratinjau <code className="font-mono text-xs">{typeof window !== 'undefined' ? window.location.hostname : 'domain-anda'}</code>), buka{' '}
+              <a
+                href={buildFirebaseAuthSettingsUrl(ACTIVE_DATABASE_INFO.projectId)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-teal-800 underline hover:text-teal-900"
+              >
+                Firebase Console &gt; Authentication &gt; Settings &gt; Authorized domains
+              </a>
+              , lalu klik <strong>Add domain</strong> agar Guru Admin &amp; siswa bisa login Google.
             </li>
           </ol>
         </section>

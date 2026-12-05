@@ -1064,3 +1064,66 @@ export function buildFirebaseConsoleDatabaseUrl(params: {
   return `https://console.firebase.google.com/project/${encodeURIComponent(project)}/firestore/databases/${encodeURIComponent(dbId)}/data`;
 }
 
+export function buildFirebaseAuthSettingsUrl(projectId: string): string {
+  const clean = projectId.trim();
+  if (!clean) return 'https://console.firebase.google.com/';
+  return `https://console.firebase.google.com/project/${encodeURIComponent(clean)}/authentication/settings`;
+}
+
+export interface FormattedAuthError {
+  message: string;
+  unauthorizedDomain: string | null;
+}
+
+export function formatFirebaseAuthError(
+  error: unknown,
+  hostname?: string
+): FormattedAuthError {
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : '';
+  const combined = `${code} ${raw}`.toLowerCase();
+  const cleanHost = (hostname ?? '').trim();
+
+  if (combined.includes('auth/unauthorized-domain')) {
+    return {
+      unauthorizedDomain: cleanHost || null,
+      message: cleanHost
+        ? `Domain "${cleanHost}" belum diizinkan untuk Login Google di Firebase. Tambahkan domain ini pada menu Firebase Console → Authentication → Settings → Authorized domains.`
+        : 'Domain situs ini belum diizinkan untuk Login Google di Firebase. Tambahkan domain situs pada menu Firebase Console → Authentication → Settings → Authorized domains.',
+    };
+  }
+  if (combined.includes('auth/popup-blocked')) {
+    return {
+      unauthorizedDomain: null,
+      message:
+        'Pop-up Login Google diblokir oleh browser. Izinkan pop-up untuk situs ini lalu coba lagi.',
+    };
+  }
+  if (
+    combined.includes('auth/popup-closed-by-user') ||
+    combined.includes('auth/cancelled-popup-request')
+  ) {
+    return {
+      unauthorizedDomain: null,
+      message:
+        'Jendela Login Google ditutup sebelum proses masuk selesai. Klik tombol masuk untuk mencoba lagi.',
+    };
+  }
+  if (combined.includes('auth/network-request-failed')) {
+    return {
+      unauthorizedDomain: null,
+      message:
+        'Koneksi internet terputus saat menghubungi Google. Periksa koneksi Anda lalu coba lagi.',
+    };
+  }
+
+  return {
+    unauthorizedDomain: null,
+    message: raw || 'Login Google dibatalkan atau pop-up diblokir browser.',
+  };
+}
+
+

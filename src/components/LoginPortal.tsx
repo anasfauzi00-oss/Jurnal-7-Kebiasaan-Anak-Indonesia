@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import {
   ArrowRight,
+  Check,
+  Copy,
+  ExternalLink,
   Eye,
   EyeOff,
   GraduationCap,
@@ -9,13 +12,18 @@ import {
   ShieldCheck,
   Smartphone,
 } from 'lucide-react';
+import { ACTIVE_DATABASE_INFO } from '../lib/firebase';
 import type { StudentProfile } from '../types/journal';
-import { ADMIN_BOOTSTRAP_EMAIL } from '../utils/journalLogic';
+import {
+  ADMIN_BOOTSTRAP_EMAIL,
+  buildFirebaseAuthSettingsUrl,
+} from '../utils/journalLogic';
 
 interface LoginPortalProps {
   isStudentLinkMode: boolean;
   authLoading: boolean;
   authError: string | null;
+  authUnauthorizedDomain?: string | null;
   onLoginStudentGoogle: () => void;
   onLoginStudentCredentials: (identifier: string, pin: string) => Promise<string | null>;
   onLoginAdminGoogle: () => void;
@@ -29,6 +37,7 @@ export function LoginPortal({
   isStudentLinkMode,
   authLoading,
   authError,
+  authUnauthorizedDomain = null,
   onLoginStudentGoogle,
   onLoginStudentCredentials,
   onLoginAdminGoogle,
@@ -45,6 +54,17 @@ export function LoginPortal({
   const [showPin, setShowPin] = useState(false);
   const [checkingCreds, setCheckingCreds] = useState(false);
   const [credError, setCredError] = useState<string | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
+
+  const handleCopyDomain = async (domain: string) => {
+    try {
+      await navigator.clipboard.writeText(domain);
+      setCopiedDomain(true);
+      setTimeout(() => setCopiedDomain(false), 2500);
+    } catch {
+      // ignore in restricted frames
+    }
+  };
 
   const handleCredentialSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -127,9 +147,45 @@ export function LoginPortal({
         {(authError || credError) && (
           <div
             role="alert"
-            className="bg-red-50 border border-red-200 text-red-900 text-sm rounded-xl px-4 py-3"
+            className="bg-red-50 border border-red-200 text-red-900 text-sm rounded-xl px-4 py-3 space-y-2.5"
           >
-            {credError || authError}
+            <p className="font-medium">{credError || authError}</p>
+            {!credError && authUnauthorizedDomain && (
+              <div className="bg-white/90 border border-red-200 rounded-lg p-3 space-y-2 text-xs text-slate-700">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-slate-900">Domain untuk didaftarkan:</span>
+                  <code className="px-2 py-0.5 bg-slate-100 border border-slate-200 rounded font-mono text-slate-900 select-all">
+                    {authUnauthorizedDomain}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyDomain(authUnauthorizedDomain)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition-colors"
+                  >
+                    {copiedDomain ? (
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    <span>{copiedDomain ? 'Domain Disalin!' : 'Salin Domain'}</span>
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <span className="text-slate-600">
+                    Buka <strong>Authentication → Settings → Authorized domains → Add domain</strong>, lalu tempel domain di atas. (Siswa tetap bisa langsung login memakai Username/NISN &amp; PIN tanpa menunggu).
+                  </span>
+                  <a
+                    href={buildFirebaseAuthSettingsUrl(ACTIVE_DATABASE_INFO.projectId)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Buka Authorized Domains Firebase</span>
+                  </a>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
