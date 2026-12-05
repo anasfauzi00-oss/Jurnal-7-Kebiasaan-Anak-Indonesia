@@ -1,7 +1,7 @@
 {
   "name": "7 Kebiasaan SMPN 1 Kemangkon",
   "short_name": "7 Kebiasaan",
-  "start_url": "/",
+  "start_url": "/?mode=siswa"
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#0F766E",
